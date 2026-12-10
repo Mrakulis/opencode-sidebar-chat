@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="compact">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode sidebar UI frame</title>
+    <link rel="stylesheet" href="../media/webview/main.css?v=27" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="header-main">
+          <button class="iconbtn" aria-label="Sessions">☰</button>
+          <span class="title"><span class="title-text">Redesign the sidebar</span></span>
+          <div class="header-right">
+            <span class="header-live-state online busy">
+              <span class="header-live-dot"></span><span class="header-live-label">Working</span>
+            </span>
+            <button class="iconbtn header-new-session" aria-label="New session">＋</button>
+            <button class="iconbtn iconbtn-dot mobile-beta" aria-label="Mobile companion">▯</button>
+            <button class="iconbtn header-review-button" aria-label="Review changes">±</button>
+            <button class="iconbtn" aria-label="Settings">⚙</button>
+            <button class="iconbtn" aria-label="More actions">•••</button>
+          </div>
+        </div>
+        <div class="header-meta">
+          <span class="ws-chip"
+            >▣ <span class="ws-chip-text">Demo Project</span></span
+          >
+          <button class="ws-chip branch-chip">
+            ⑂ <span class="ws-chip-text">feat/sidebar-ui-overhaul</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="feed">
+        <div class="feed-scroll">
+          <div class="feed-content">
+            <section class="conversation-turn">
+              <article class="msg user">
+                <div class="bubble" data-plan="build">
+                  The sidebar feels tiny and cluttered. Can you make the conversation easier to
+                  scan?
+                </div>
+                <div class="message-actions msg-actions">
+                  <button class="iconbtn message-action-trigger" aria-label="Message actions">
+                    •••
+                  </button>
+                </div>
+              </article>
+              <article class="msg assistant">
+                <header class="msg-head">
+                  <span class="msg-role">OpenCode</span><span>build</span
+                  ><span class="msg-model">space-bunny-free</span>
+                </header>
+                <div class="md">
+                  <p>
+                    I’ll reorganize the interface around the conversation, make primary actions
+                    obvious, and move secondary configuration out of the way.
+                  </p>
+                  <div class="tool-card kind-read static">
+                    <div class="tool-head">✓ read webview-src/styles.css</div>
+                  </div>
+                  <div class="tool-card kind-edit st-completed">
+                    <button class="tool-head">
+                      <span class="chev">▸</span> edit webview-src/styles.css
+                    </button>
+                  </div>
+                </div>
+              </article>
+            </section>
+
+            <section class="conversation-turn separated">
+              <article class="msg user">
+                <div class="bubble">Keep every feature, but make the primary workflow obvious.</div>
+                <div class="message-actions msg-actions">
+                  <button class="iconbtn message-action-trigger" aria-label="Message actions">
+                    •••
+                  </button>
+                </div>
+              </article>
+              <article class="msg assistant">
+                <header class="msg-head">
+                  <span class="msg-role">OpenCode</span><span>build</span
+                  ><span class="msg-model">space-bunny-free</span>
+                </header>
+                <div class="md">
+                  <p>
+                    The new shell keeps agent, model, permissions, usage, and working changes within
+                    reach while giving the transcript and prompt field most of the visual space.
+                  </p>
+                </div>
+                <div class="message-actions msg-actions">
+                  <button class="iconbtn message-action-trigger" aria-label="Message actions">
+                    •••
+                  </button>
+                </div>
+              </article>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <div class="dock">
+        <header class="dock-head">
+          <div class="dock-head-copy">
+            <strong>Approval required</strong><span>1 request waiting for your decision</span>
+          </div>
+          <span class="kbd-hint"><kbd>Enter</kbd> allow · <kbd>D</kbd> deny</span>
+        </header>
+        <div class="perm-scroll">
+          <div class="perm-card" data-action="edit">
+            <div class="perm-header">
+              <span class="perm-badge edit">edit</span><span>Apply file changes</span>
+            </div>
+            <div class="perm-resources scroll">
+              <div class="dock-filerow">
+                <code class="perm-res dock-filecell">webview-src/styles.css</code
+                ><span class="micro">+42 −11</span>
+              </div>
+            </div>
+            <div class="perm-actions">
+              <button class="primary">Allow once</button><button>Allow always</button
+              ><button>Allow for session</button><span class="spacer"></span
+              ><button class="danger">Reject</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subagent-strip">
+        <button class="subagent-summary">
+          <span class="chip-ico">▣</span><span>Subagents</span
+          ><span class="subagent-summary-count">2 active</span>
+        </button>
+      </div>
+
+      <div class="composer">
+        <div class="composer-input-wrap">
+          <textarea rows="1" placeholder="Ask anything…"></textarea>
+          <div class="composer-input-actions">
+            <button class="iconbtn" aria-label="Attach file">⌕</button>
+            <button class="iconbtn" aria-label="Commands">/</button>
+            <button class="sendbtn stop" aria-label="Stop current run">
+              <span class="stop-glyph"></span>
+            </button>
+          </div>
+        </div>
+        <div class="composer-selectors">
+          <div class="composer-primary-selectors">
+            <div class="picker composer-agent">
+              <button class="selector">
+                <span class="selector-label">Build</span><span class="chevron">▾</span>
+              </button>
+            </div>
+            <div class="picker picker-model composer-model">
+              <button class="selector">
+                <span class="selector-label">Space Bunny Free</span><span class="chevron">▾</span>
+              </button>
+            </div>
+          </div>
+          <div class="composer-center-selectors">
+            <div class="picker composer-run-settings composer-reasoning">
+              <button class="selector">
+                <span class="selector-label">High</span><span class="chevron">▾</span>
+              </button>
+            </div>
+            <div class="picker composer-permission">
+              <button class="selector">
+                <span class="selector-label">Ask first</span><span class="chevron">▾</span>
+              </button>
+            </div>
+          </div>
+          <span class="spacer"></span>
+          <div class="composer-actions-right">
+            <div
+              class="delivery-toggle composer-delivery"
+              role="group"
+              aria-label="Follow-up delivery"
+            >
+              <span class="delivery-label">follow-ups</span>
+              <button class="delivery-seg on" aria-pressed="true">Steer</button>
+              <button class="delivery-seg" aria-pressed="false">Queue</button>
+            </div>
+            <div class="session-status">
+              <button class="session-status-usage stat-cluster" aria-label="Usage and statistics">
+                <span class="stat" aria-hidden>▥</span>
+                <span class="session-status-usage-label">Usage and statistics</span>
+              </button>
+              <button class="session-context">
+                <span class="meter"><span class="fill" style="width: 37%"></span></span
+                ><span>37% <span class="context-label">context</span></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      if (new URLSearchParams(location.search).has("debug")) {
+        addEventListener("load", () => {
+          const workspace = document.querySelector(".header-meta > .ws-chip:first-child");
+          const workspaceText = workspace?.querySelector(".ws-chip-text");
+          document.body.dataset.workspaceWidth = String(
+            workspace?.getBoundingClientRect().width ?? -1,
+          );
+          document.body.dataset.workspaceTextDisplay = workspaceText
+            ? getComputedStyle(workspaceText).display
+            : "missing";
+          document.body.dataset.viewportWidth = String(innerWidth);
+          const status = document.querySelector(".session-status");
+          const context = document.querySelector(".session-context");
+          const run = document.querySelector(".composer-run-settings .selector");
+          document.body.dataset.statusRect = status
+            ? JSON.stringify({
+                x: status.getBoundingClientRect().x,
+                width: status.getBoundingClientRect().width,
+                display: getComputedStyle(status).display,
+                marginLeft: getComputedStyle(status).marginLeft,
+                offsetLeft: status.offsetLeft,
+                position: getComputedStyle(status).position,
+              })
+            : "missing";
+          document.body.dataset.contextRect = context
+            ? JSON.stringify({
+                x: context.getBoundingClientRect().x,
+                width: context.getBoundingClientRect().width,
+                display: getComputedStyle(context).display,
+              })
+            : "missing";
+          document.body.dataset.runRect = run
+            ? JSON.stringify({
+                x: run.getBoundingClientRect().x,
+                width: run.getBoundingClientRect().width,
+              })
+            : "missing";
+          const actions = document.querySelector(".composer-actions-right");
+          const selectors = document.querySelector(".composer-selectors");
+          document.body.dataset.actionsRect = actions
+            ? JSON.stringify({
+                x: actions.getBoundingClientRect().x,
+                width: actions.getBoundingClientRect().width,
+                maxWidth: getComputedStyle(actions).maxWidth,
+                justify: getComputedStyle(actions).justifyContent,
+              })
+            : "missing";
+          document.body.dataset.selectorsRect = selectors
+            ? JSON.stringify({
+                x: selectors.getBoundingClientRect().x,
+                width: selectors.getBoundingClientRect().width,
+                scrollWidth: selectors.scrollWidth,
+              })
+            : "missing";
+        });
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,102 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathProbeCommand, wellKnownCliLocations } from "../src/locations";
+
+describe("wellKnownCliLocations", () => {
+  it("ignores unrelated command names", () => {
+    assert.deepEqual(wellKnownCliLocations("frobnicate"), []);
+  });
+
+  // The win32 branch reads APPDATA, which is unset on non-Windows CI runners —
+  // inject it so the branch is testable on any host.
+  const winEnv = { APPDATA: "C:\\Users\\test\\AppData\\Roaming" };
+
+  it("returns the Windows npm layout for win32", () => {
+    const out = wellKnownCliLocations("opencode2", "win32", winEnv);
+    assert.ok(out.length >= 3);
+    // real binaries + shim fallback for GUI-launched VS Code with minimal PATH
+    assert.ok(
+      out.some((p) => p.endsWith("opencode2.exe") && p.includes("node_modules")),
+      out.join(", "),
+    );
+    assert.ok(
+      out.some((p) => p.endsWith("opencode2.cmd")),
+      out.join(", "),
+    );
+  });
+
+  it("returns the Windows npm layout for the npm bin name too", () => {
+    const out = wellKnownCliLocations("opencode", "win32", winEnv);
+    assert.ok(
+      out.some((p) => p.endsWith("opencode.exe") && p.includes("node_modules")),
+      out.join(", "),
+    );
+    assert.ok(
+      out.some((p) => p.endsWith("opencode.cmd")),
+      out.join(", "),
+    );
+  });
+
+  it("covers the official installer's directory on Windows", () => {
+    // A Git Bash `curl | bash` install, or this extension's own standalone
+    // download, lands in %USERPROFILE%\.opencode\bin rather than %APPDATA%\npm.
+    const profile = "C:\\Users\\test";
+    const out = wellKnownCliLocations("opencode", "win32", { USERPROFILE: profile });
+    assert.ok(
+      out.includes(path.join(profile, ".opencode", "bin", "opencode.exe")),
+      out.join(", "),
+    );
+  });
+
+  it("still probes the installer directory when APPDATA is unset", () => {
+    const profile = "C:\\Users\\test";
+    const out = wellKnownCliLocations("opencode", "win32", { USERPROFILE: profile });
+    assert.ok(out.some((p) => p.includes(".opencode")), out.join(", "));
+  });
+
+  it("covers user-prefix and system dirs on Linux", () => {
+    const out = wellKnownCliLocations("opencode2", "linux");
+    const home = os.homedir();
+    const expected = [
+      path.join(home, ".local", "bin", "opencode2"),
+      path.join(home, ".npm-global", "bin", "opencode2"),
+      path.join(home, ".opencode", "bin", "opencode2"),
+      path.join(home, "bin", "opencode2"),
+      path.join("/usr/local/bin", "opencode2"),
+      path.join("/usr/bin", "opencode2"),
+    ];
+    assert.deepEqual(out, expected);
+    for (const p of out) assert.ok(path.isAbsolute(p), p);
+  });
+
+  it("handles macOS with the same POSIX conventions", () => {
+    const out = wellKnownCliLocations("opencode", "darwin");
+    const home = os.homedir();
+    assert.ok(out.includes(path.join(home, ".local", "bin", "opencode")));
+  });
+});
+
+/**
+ * A string bug typecheck cannot see, so it is pinned here.
+ *
+ * `command -v -a <name>` was rejected by every POSIX shell (bash exit 2,
+ * dash and ash "illegal option"), which made `availableInstallManagers()`
+ * return nothing on every POSIX host: the Install button could not install the
+ * CLI on Linux or macOS at all. If someone reintroduces "all hits" to this
+ * probe, these tests fail before a user does.
+ */
+describe("pathProbeCommand", () => {
+  it("uses only the POSIX -v flag", () => {
+    assert.equal(pathProbeCommand("curl"), "command -v curl");
+    assert.equal(pathProbeCommand("opencode"), "command -v opencode");
+  });
+
+  it("carries no flag a POSIX shell would reject", () => {
+    const probe = pathProbeCommand("npm");
+    assert.ok(!probe.includes("-a"), probe);
+    // Everything after `command` must be `-v <name>`: one flag, one name.
+    assert.match(probe, /^command -v \S+$/);
+  });
+});

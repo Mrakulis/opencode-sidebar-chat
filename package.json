@@ -1,0 +1,686 @@
+{
+  "name": "opencode2-vscode-gui",
+  "displayName": "OpenCode Sidebar Chat: Agent GUI",
+  "description": "A sidebar GUI for the OpenCode AI coding agent in VS Code: watch each tool call and diff as it runs, approve a change before it touches your files, and keep sessions, terminal and the OpenCode service in view.",
+  "version": "1.25.0",
+  "publisher": "Mrakulis",
+  "author": "Mrakulis",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mrakulis/opencode-sidebar-chat"
+  },
+  "homepage": "https://github.com/Mrakulis/opencode-sidebar-chat#readme",
+  "bugs": {
+    "url": "https://github.com/Mrakulis/opencode-sidebar-chat/issues"
+  },
+  "sponsor": {
+    "url": "https://github.com/sponsors/Mrakulis"
+  },
+  "pricing": "Free",
+  "qna": "marketplace",
+  "icon": "resources/marketplace-icon.png",
+  "galleryBanner": {
+    "color": "#2a2836",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.96.0",
+    "node": ">=22"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-cli",
+    "opencode-ai",
+    "opencode-gui",
+    "opencode-sidebar",
+    "open-code",
+    "opencode2",
+    "ai-coding-agent",
+    "coding-agent",
+    "agentic-coding",
+    "autonomous-agent",
+    "ai-pair-programmer",
+    "ai-agent",
+    "ai-chat",
+    "sidebar-chat",
+    "model-context-protocol",
+    "mcp",
+    "llm-client",
+    "code-review",
+    "diff-review",
+    "vscode"
+  ],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "opencode2",
+          "title": "OpenCode",
+          "icon": "resources/opencode.svg"
+        }
+      ]
+    },
+    "views": {
+      "opencode2": [
+        {
+          "type": "webview",
+          "id": "opencode2.sidebar",
+          "name": "OpenCode"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "opencode2.focus",
+        "title": "Focus Sidebar",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.toggle",
+        "title": "Toggle Sidebar",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.copySelection",
+        "title": "Copy Selection",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.openPanel",
+        "title": "Open in Editor Tab",
+        "icon": "$(link-external)",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.newSession",
+        "title": "New Session",
+        "icon": "$(add)",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.restartService",
+        "title": "Restart Background Service",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.openTerminal",
+        "title": "Open Terminal",
+        "icon": "$(terminal)",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.installCli",
+        "title": "Install CLI",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.checkCliUpdate",
+        "title": "Check CLI Updates",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.showExtensionServerUrl",
+        "title": "Show Extension Server URL",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.restartExtensionServer",
+        "title": "Restart Extension Server",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.companionServer",
+        "title": "Start Companion Server",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.removeLoginItem",
+        "title": "Remove Start-at-Login Item",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.stopCompanion",
+        "title": "Stop Companion Server",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.askSelection",
+        "title": "Ask About Selection",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.attachSelection",
+        "title": "Attach Selection",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.openVoice",
+        "title": "Open Voice Session",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.cycleAgent",
+        "title": "Switch Agent",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.focusComposer",
+        "title": "Focus Composer",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.cycleAgentPrevious",
+        "title": "Switch to Previous Agent",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencode2.openSessionSwitcher",
+        "title": "Open Session Switcher",
+        "category": "OpenCode"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "opencode2.focus",
+        "key": "ctrl+shift+alt+o",
+        "mac": "cmd+shift+alt+o"
+      },
+      {
+        "command": "opencode2.toggle",
+        "key": "ctrl+shift+alt+i",
+        "mac": "cmd+shift+alt+i"
+      },
+      {
+        "command": "opencode2.newSession",
+        "key": "ctrl+shift+alt+n",
+        "mac": "cmd+shift+alt+n"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "opencode2.newSession",
+          "when": "view == opencode2.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "opencode2.refresh",
+          "when": "view == opencode2.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "opencode2.openTerminal",
+          "when": "view == opencode2.sidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "opencode2.openPanel",
+          "when": "view == opencode2.sidebar",
+          "group": "navigation@4"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "opencode2.askSelection",
+          "when": "editorHasSelection",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "opencode2.attachSelection",
+          "when": "editorHasSelection",
+          "group": "1_modification@2"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "opencode2.copySelection",
+          "when": "webviewId == 'opencode2.sidebar' && oc2Selection == 'yes'"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "opencode2.askSelection",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "opencode2.attachSelection",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "opencode2.copySelection",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "OpenCode",
+      "properties": {
+        "opencode2.ui.sounds": {
+          "type": "boolean",
+          "default": true,
+          "description": "Play a subtle chime when the agent finishes or asks for permission."
+        },
+        "opencode2.ui.showReasoning": {
+          "type": "string",
+          "enum": [
+            "hide",
+            "collapsed",
+            "expanded"
+          ],
+          "enumDescriptions": [
+            "Hide reasoning blocks entirely",
+            "Show collapsed (one click to expand)",
+            "Show fully expanded"
+          ],
+          "default": "collapsed",
+          "description": "How to display model reasoning blocks."
+        },
+        "opencode2.ui.shellToolCards": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "expanded",
+            "latest"
+          ],
+          "enumDescriptions": [
+            "Always start collapsed. Only a click opens a card.",
+            "Always start expanded, older turns included.",
+            "Start expanded in the newest turn only; older turns stay collapsed."
+          ],
+          "default": "latest",
+          "description": "How shell/command tool cards open: collapsed, expanded, or expanded in the newest turn only."
+        },
+        "opencode2.ui.editToolCards": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "expanded",
+            "latest"
+          ],
+          "enumDescriptions": [
+            "Always start collapsed. Only a click opens a card.",
+            "Always start expanded, older turns included.",
+            "Start expanded in the newest turn only; older turns stay collapsed."
+          ],
+          "default": "latest",
+          "description": "How edit/diff tool cards open: collapsed, expanded, or expanded in the newest turn only."
+        },
+        "opencode2.ui.fullShellOutput": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show full shell output without truncation (4000 char limit). When disabled, long output is truncated."
+        },
+        "opencode2.ui.messageStats": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show per-message token and cost badges under assistant replies."
+        },
+        "opencode2.composer.sendKey": {
+          "type": "string",
+          "enum": [
+            "enter",
+            "ctrlEnter"
+          ],
+          "enumDescriptions": [
+            "Enter sends, Shift+Enter newlines",
+            "Ctrl/Cmd+Enter sends, Enter newlines"
+          ],
+          "default": "enter",
+          "description": "Which key combination sends the prompt."
+        },
+        "opencode2.shortcuts.sessionSwitcher": {
+          "type": "string",
+          "default": "ctrl+k",
+          "description": "Panel shortcut that opens the session switcher while the sidebar is focused. Format: modifiers joined with +, ending in a key, for example ctrl+shift+k. ctrl means Ctrl or Cmd. Empty, none or off disables it. The VS Code command 'OpenCode: Open Session Switcher' can also be bound in the Keyboard Shortcuts editor."
+        },
+        "opencode2.shortcuts.newSession": {
+          "type": "string",
+          "default": "ctrl+m",
+          "description": "Panel shortcut that starts a new session while the sidebar is focused. Empty, none or off disables it. The global command keeps its own keybinding (Ctrl+Shift+Alt+N by default) either way."
+        },
+        "opencode2.shortcuts.cycleAgentNext": {
+          "type": "string",
+          "default": "ctrl+.",
+          "description": "Panel shortcut that switches to the next agent while the sidebar is focused. Empty, none or off disables it. The commands 'OpenCode: Switch Agent' and 'OpenCode: Switch to Previous Agent' can also be bound in the Keyboard Shortcuts editor."
+        },
+        "opencode2.shortcuts.cycleAgentPrev": {
+          "type": "string",
+          "default": "ctrl+shift+.",
+          "description": "Panel shortcut that switches to the previous agent while the sidebar is focused. Empty, none or off disables it."
+        },
+        "opencode2.shortcuts.focusComposer": {
+          "type": "string",
+          "default": "ctrl+/",
+          "description": "Panel shortcut that focuses the prompt box while the sidebar is focused. Empty, none or off disables it. The command 'OpenCode: Focus Composer' can also be bound in the Keyboard Shortcuts editor."
+        },
+        "opencode2.shortcuts.dockAllow": {
+          "type": "string",
+          "default": "enter",
+          "description": "Key that allows a permission request once, while a permission card is in use. Enter on a focused button still presses that button. Empty, none or off disables the key."
+        },
+        "opencode2.shortcuts.dockAlways": {
+          "type": "string",
+          "default": "a",
+          "description": "Key that allows a permission request always (saving its patterns), while a permission card is in use. Empty, none or off disables the key."
+        },
+        "opencode2.shortcuts.dockDeny": {
+          "type": "string",
+          "default": "d",
+          "description": "Key that denies a permission request, while a permission card is in use. Esc inside the permission dock also denies. Empty, none or off disables the key."
+        },
+        "opencode2.editor.includeDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include compiler and linter reports that overlap a selected range when asking OpenCode about it."
+        },
+        "opencode2.editor.sendImmediately": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send an 'Ask About Selection' prompt straight to the active session instead of staging it in the composer for review."
+        },
+        "opencode2.ui.agentFileBadges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Badge the files the current turn wrote to in the Explorer. Badges are scoped to one turn and clear when the next one starts or you switch sessions. VS Code shows one badge per file and the built-in Git extension's decoration is expected to take precedence on modified files, so this badge is most visible where Git decorations are off or the file is untracked."
+        },
+        "opencode2.models.hidden": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Models hidden from the picker, as 'providerID/modelID' keys."
+        },
+        "opencode2.models.favorites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Starred models pinned to the top of the picker, as 'providerID/modelID' keys."
+        },
+        "opencode2.models.default": {
+          "type": "string",
+          "default": "opencode/big-pickle",
+          "description": "Default model for new sessions, as 'providerID/modelID'. Empty = server default. The built-in default is OpenCode Zen's free Big Pickle so new sessions always carry a working model binding; if it leaves the catalog, the first available free Zen model is used instead."
+        },
+        "opencode2.notifications.errors": {
+          "type": "boolean",
+          "default": false,
+          "description": "Notify when an agent run fails."
+        },
+        "opencode2.notifications.onlyWhenUnfocused": {
+          "type": "boolean",
+          "default": true,
+          "description": "Only show agent-finished and permission notifications while the VS Code window is not focused (the sidebar already shows this live). Turn off to always show them."
+        },
+        "opencode2.server.baseUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Explicit OpenCode V2 server URL (e.g. `http://127.0.0.1:4096`). Leave empty to use `server.mode`."
+        },
+        "opencode2.server.mode": {
+          "type": "string",
+          "enum": [
+            "own",
+            "discover"
+          ],
+          "enumDescriptions": [
+            "Start our own hidden background service (default, no external CLI process needed)",
+            "Discover an already-running OpenCode service"
+          ],
+          "default": "own",
+          "description": "How to connect to the OpenCode service."
+        },
+        "opencode2.server.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start the shared OpenCode background service when no healthy service is discovered. Off by default. Use the 'Restart Background Service' command or the 'Start OpenCode' button, or enable this setting to auto-start on window open."
+        },
+        "opencode2.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path or command name for the OpenCode CLI. Empty = try 'opencode' then the legacy 'opencode2'."
+        },
+        "opencode2.cli.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check at most once every four hours whether a newer OpenCode CLI is available and offer to update it. Run 'OpenCode: Check CLI Updates' to check on demand."
+        },
+        "opencode2.cli.autoUpdate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Update the OpenCode CLI automatically when a newer release is available, by running the CLI's own upgrade. Off by default: this changes a global install without asking. The CLI's own 'update' setting in your opencode config is honoured too: 'auto' has the same effect, and 'disable' stops automatic checks entirely. A manual check still reports what is available. The background service keeps running the old build until it is restarted."
+        },
+        "opencode2.debug.logs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Stream service/client diagnostics into the OpenCode output channel."
+        },
+        "opencode2.voice.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the voice entry point. A voice session runs in your browser (a VS Code panel has no microphone access) and needs an OpenAI or xAI API key stored on the server: a ChatGPT sign-in cannot start one. Off by default."
+        },
+        "opencode2.voice.model": {
+          "type": "string",
+          "default": "",
+          "description": "Voice model to use, for example gpt-realtime or grok-voice. Leave empty to use the first voice model the server offers. Only applies when Voice sessions are enabled."
+        },
+        "opencode2.voice.session": {
+          "type": "string",
+          "default": "",
+          "description": "Advanced: provider session settings sent with a voice session, as a JSON object. Providers only transcribe your speech when asked, so set this to turn that on, for example {\"audio\":{\"input\":{\"transcription\":{\"model\":\"gpt-4o-transcribe\"}}}}. A wrong shape makes the provider reject the session, and its message is what the page shows. Leave empty to send nothing."
+        },
+        "opencode2.ui.density": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "comfortable"
+          ],
+          "enumDescriptions": [
+            "14px base, compact spacing",
+            "15px base, roomier spacing"
+          ],
+          "default": "compact",
+          "description": "UI density of the sidebar."
+        },
+        "opencode2.ui.chatWidth": {
+          "type": "string",
+          "enum": [
+            "comfortable",
+            "wide",
+            "full"
+          ],
+          "enumDescriptions": [
+            "A book-like reading measure (~780px), best for long explanations",
+            "Fills a laptop window (~1100px) and stops there",
+            "Uses the whole width of an editor tab"
+          ],
+          "default": "wide",
+          "description": "How wide the conversation can get. The message box follows the same measure, so it lines up with the transcript instead of stretching edge to edge. A sidebar is narrower than any of these, so this only changes how a full-screen editor tab looks."
+        },
+        "opencode2.ui.textDirection": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "rtl",
+            "ltr"
+          ],
+          "enumDescriptions": [
+            "Detect each paragraph's direction from its first strong character: Persian, Arabic and Hebrew align right, English stays left",
+            "Always right-to-left, for messages that open with a path, command or URL",
+            "Always left-to-right, the behaviour before this setting existed"
+          ],
+          "default": "auto",
+          "description": "Base text direction for messages and the prompt box. Code, file paths, diffs and terminal output stay left-to-right in every mode."
+        },
+        "opencode2.ui.theme": {
+          "type": "string",
+          "enum": [
+            "dark",
+            "light",
+            "tokyonight",
+            "gruvbox",
+            "nord",
+            "catppuccin"
+          ],
+          "enumDescriptions": [
+            "OpenCode dark (default)",
+            "OpenCode light",
+            "Tokyo Night preset",
+            "Gruvbox Dark preset",
+            "Nord preset",
+            "Catppuccin Mocha preset"
+          ],
+          "default": "dark",
+          "description": "Color theme of the sidebar. Uses the built-in OpenCode themes and presets, not the VS Code theme."
+        },
+        "opencode2.ui.accentTint": {
+          "type": "string",
+          "default": "",
+          "description": "Optional CSS color tinting live-state accents. Empty = follow the VS Code theme."
+        },
+        "opencode2.agent.autoCompactThreshold": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 95,
+          "markdownDescription": "Send a manual compaction when a session's context usage reaches this percent. `0` disables. This is a client-side trigger; the server also compacts automatically on its own (`compaction.auto` in your OpenCode config, on by default)."
+        },
+        "opencode2.sessions.autoTitle": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Auto-generate a short, descriptive title for a session after its first completed turn (`session.generate`, then rename). Off by default because it spends provider tokens. A manual rename is never overridden."
+        },
+        "opencode2.notifications.permissions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Notify when a session requests a permission that needs your decision (question gates and auto-allowed requests stay silent)."
+        },
+        "opencode2.notifications.agentEvents": {
+          "type": "boolean",
+          "default": true,
+          "description": "Notify when a top-level agent run finishes (subagent runs are never announced)."
+        },
+        "opencode2.permissions.mode": {
+          "type": "string",
+          "enum": [
+            "askFirst",
+            "autoAllow"
+          ],
+          "enumDescriptions": [
+            "Ask first: prompt for approval (default, shows Allow once / Always allow / Reject)",
+            "Auto allow: automatically approve permissions that are not explicitly denied"
+          ],
+          "default": "askFirst",
+          "markdownDescription": "How to handle permission requests, using OpenCode's own permission semantics. **Ask first** prompts for approval (default). **Auto allow** auto-approves each request with *Allow once*, the same behaviour as OpenCode's session auto-accept (CLI `--auto`); explicit `deny` rules in your `permissions` config still win. `question` requests always prompt. Saved *Allow forever* rules are only created via the button on each prompt, never automatically."
+        },
+        "opencode2.server.listenEnabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Host a stable HTTP server from the extension itself (fixed `IP:port` + own auth) that forwards to the local Opencode service. Off by default. Enable to get a deterministic URL for remote clients (mobile companion, Tailscale, browser). When off, the extension only uses `Service.discover()` + random local port."
+        },
+        "opencode2.server.listenGlobal": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Run the companion server as a **detached background process** so it keeps answering after every VS Code window closes, with a system-tray icon to disable it. Off by default — when off, the companion stops with VS Code. Requires `opencode2.server.listenEnabled`. Turning this off while the companion is running stops the background process."
+        },
+        "opencode2.server.listenHostname": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Bind address for the extension-owned server. Use 127.0.0.1 for loopback-only, 0.0.0.0 for LAN. Requires restart of the extension server."
+        },
+        "opencode2.server.listenPort": {
+          "type": "number",
+          "default": 12421,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Port for the extension-owned server. Must be free. First VS Code window wins when multiple windows are open."
+        },
+        "opencode2.server.listenUsername": {
+          "type": "string",
+          "default": "opencode",
+          "description": "Basic-auth username for the extension-owned server."
+        },
+        "opencode2.server.listenPassword": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Basic-auth password for the extension-owned server. Empty = no auth (only safe on 127.0.0.1; 0.0.0.0 without a password is refused). Stored as plain text in settings; prefer a long random value."
+        },
+        "opencode2.server.listenCors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional CORS origins to allow on the extension-owned server (e.g. http://localhost:5173)."
+        },
+        "opencode2.server.listenTunnel": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Publish the companion through a public `https://<id>.opentunnel.xyz` URL (OpenCode's blind-TLS tunnel), so the phone reaches it from any network with no VPN app. Off by default. TLS terminates locally, so the relay never sees the private key or plaintext, but the URL is public: anyone you share it with can reach the service, and only the companion password gates it. The public relay needs nothing installed on the phone, but its latency depends on your distance from OpenCode's relay, so Tailscale (when installed) or a local address is usually faster. Requires `opencode2.server.listenEnabled`."
+        },
+        "opencode2.server.startAtLogin": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Start the companion automatically when you log in, so the phone app keeps working after a reboot with no VS Code window open. Off by default. Turning this on also enables the companion server and background mode, because the login item runs the detached companion. Not available in remote windows or inside a Flatpak sandbox."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --env-file=tsx.env --import tsx --test test/**/*.test.ts",
+    "audit": "node scripts/audit-consistency.mjs && node scripts/check-themes.mjs && node scripts/changelog-audit.mjs",
+    "release": "node scripts/release.mjs",
+    "format": "prettier --write .",
+    "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/prune-vsix.mjs"
+  },
+  "dependencies": {
+    "@opencode/client": "2.1.4",
+    "@opentunnel/client": "^0.4.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dompurify": "^3.4.14",
+    "effect": "4.0.2",
+    "marked": "^18.0.10",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "systray": "^1.0.5"
+  },
+  "overrides": {
+    "@opencode/client": {
+      "effect": "4.0.2"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/vscode": "^1.96.0",
+    "esbuild": "^0.25.11",
+    "happy-dom": "^20.14.5",
+    "prettier": "^3.5.0",
+    "tsx": "^4.23.12",
+    "typescript": "^5.9.3"
+  }
+}

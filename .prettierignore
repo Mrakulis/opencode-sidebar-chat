@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# build outputs (never format generated files)
+dist/
+out/
+media/webview/
+*.vsix
+
+# vscode test harness
+.vscode-test/
+test-results/
+
+# graphify working artifacts (regenerated)
+graphify-out/
+
+# lockfile
+package-lock.json
+
+# logs
+*.log

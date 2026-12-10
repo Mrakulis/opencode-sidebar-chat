@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Composer row at narrow widths</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 22px 26px 70px;
+        background: #101014;
+        color: #e6e6ee;
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 6px;
+      }
+      .lede {
+        margin: 0 0 22px;
+        color: #a6a6ba;
+        max-width: 92ch;
+      }
+      .lede code {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        color: #7c5cff;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 22px 0 8px;
+        padding-bottom: 4px;
+        border-bottom: 1px solid #24242d;
+        color: #c7c7d5;
+      }
+      h2 b {
+        font-family: ui-monospace, monospace;
+        color: #7c5cff;
+        font-size: 12px;
+        margin-right: 8px;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .line {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .who {
+        flex: none;
+        width: 96px;
+        padding-top: 3px;
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        line-height: 1.3;
+        color: #8a8a9c;
+        text-align: right;
+      }
+      .who.on {
+        color: #7c5cff;
+      }
+      iframe {
+        display: block;
+        border: 1px solid #2a2a33;
+        border-radius: 6px;
+        background: #17171c;
+        height: 148px;
+      }
+      .legend {
+        margin-top: 14px;
+        color: #666678;
+        font-size: 11.5px;
+        max-width: 92ch;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Composer row at narrow widths</h1>
+    <p class="lede">
+      Real composer, rendered at each exact panel width, so the media queries that fire are the ones
+      the sidebar would fire. Two thresholds matter: at <code>700px</code> the word
+      <em>context</em> becomes <em>ctx</em>, and at <code>541px</code> the row becomes two lines,
+      which every option shares. Below each width heading the four options are stacked so you can
+      compare them one glance apart.
+    </p>
+    <div id="out"></div>
+    <p class="legend">
+      A is the installed behaviour. B keeps the reading at the right behind a divider. C spreads the
+      groups. D distributes all four pickers evenly. Each is shown idle, and the 620px card also
+      shows the active state with the steer/queue switch.
+    </p>
+
+    <script>
+      const OPTIONS = [
+        { id: "a", label: "A, installed<br>reading follows" },
+        { id: "b", label: "B, anchored right<br>with divider" },
+        { id: "c", label: "C, distributed<br>groups" },
+        { id: "d", label: "D, even strip" },
+      ];
+      const BAND = [700, 620, 560, 545];
+      const NARROW = [540, 500, 430, 375, 320];
+      const out = document.getElementById("out");
+
+      const frame = (w, busy, variant) => {
+        const f = document.createElement("iframe");
+        f.width = String(w);
+        f.src = "index.html?w=" + w + "&busy=" + (busy ? 1 : 0) + "&variant=" + variant;
+        return f;
+      };
+
+      for (const width of BAND) {
+        const heading = document.createElement("h2");
+        heading.innerHTML = "<b>" + width + "px</b>one line, label reads ctx";
+        out.appendChild(heading);
+
+        const stack = document.createElement("div");
+        stack.className = "stack";
+        for (const option of OPTIONS) {
+          const line = document.createElement("div");
+          line.className = "line";
+          const who = document.createElement("div");
+          who.className = option.id === "a" ? "who on" : "who";
+          who.innerHTML = option.label;
+          line.appendChild(who);
+          line.appendChild(frame(width, false, option.id));
+          stack.appendChild(line);
+        }
+        if (width === 620) {
+          const line = document.createElement("div");
+          line.className = "line";
+          const who = document.createElement("div");
+          who.className = "who";
+          who.innerHTML = "A, installed<br>run active";
+          line.appendChild(who);
+          line.appendChild(frame(620, true, "a"));
+          stack.appendChild(line);
+        }
+        out.appendChild(stack);
+      }
+
+      const heading = document.createElement("h2");
+      heading.innerHTML = "<b>541px and below</b>two lines, shared by every option";
+      out.appendChild(heading);
+      const stack = document.createElement("div");
+      stack.className = "stack";
+      for (const width of NARROW) {
+        const line = document.createElement("div");
+        line.className = "line";
+        const who = document.createElement("div");
+        who.className = "who";
+        who.innerHTML = width + "px";
+        line.appendChild(who);
+        line.appendChild(frame(width, false, "a"));
+        stack.appendChild(line);
+      }
+      const busyLine = document.createElement("div");
+      busyLine.className = "line";
+      const busyWho = document.createElement("div");
+      busyWho.className = "who";
+      busyWho.innerHTML = "430px<br>run active";
+      busyLine.appendChild(busyWho);
+      busyLine.appendChild(frame(430, true, "a"));
+      stack.appendChild(busyLine);
+      out.appendChild(stack);
+    </script>
+  </body>
+</html>

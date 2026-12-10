@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>session chip options</title>
+    <link rel="stylesheet" href="out.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--oc2-bg);
+        color: var(--oc2-fg);
+        font-family: system-ui, sans-serif;
+        font-size: var(--oc2-font-size);
+      }
+      .page {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .opt {
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-lg);
+        overflow: hidden;
+      }
+      .opt-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--oc2-border);
+        background: var(--oc2-bg-surface);
+        font-family: var(--oc2-mono);
+        font-size: 11px;
+        color: var(--oc2-fg-muted);
+      }
+      .opt-head strong {
+        color: var(--oc2-fg);
+        font-weight: 600;
+      }
+      .opt-body {
+        padding: 0;
+        background: var(--oc2-bg);
+      }
+
+      /* The candidate: one chip replaces four pickers. */
+      .session-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: var(--oc2-control-md);
+        max-width: 100%;
+        padding: 0 8px;
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-sm);
+        background: var(--oc2-bg-input);
+        color: var(--oc2-fg-subtle);
+        font: inherit;
+        cursor: pointer;
+      }
+      .session-chip:hover {
+        background: var(--oc2-bg-hover);
+        color: var(--oc2-fg);
+      }
+      .session-chip .chip-agent {
+        color: var(--oc2-fg-muted);
+        white-space: nowrap;
+      }
+      .session-chip .chip-sep {
+        color: var(--oc2-border-strong);
+      }
+      .session-chip .chip-model {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .session-chip .chevron {
+        flex: none;
+        color: var(--oc2-fg-muted);
+        font-size: 11px;
+        line-height: 1;
+        opacity: 1;
+      }
+      /* Auto-allow is a safety posture: visible, never hidden behind the drawer. */
+      .chip-risk {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--oc2-warn);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--oc2-warn) 22%, transparent);
+      }
+      .chip-agent-badge {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        background: color-mix(in srgb, var(--oc2-accent) 18%, transparent);
+        color: var(--oc2-accent-text);
+        font-family: var(--oc2-mono);
+        font-size: 10px;
+        font-weight: 600;
+      }
+      .mock-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        border-top: 1px solid var(--oc2-border);
+      }
+      .mock-row .grow {
+        flex: 1 1 auto;
+      }
+      .mock-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+      }
+      .mock-composer {
+        border-top: 1px solid var(--oc2-border);
+      }
+
+      /* Drawer mock, same surfaces the real Drawer uses. */
+      .mock-drawer {
+        display: grid;
+        grid-template-columns: 150px 1fr;
+        min-height: 300px;
+        border-top: 1px solid var(--oc2-border);
+      }
+      .mock-nav {
+        border-right: 1px solid var(--oc2-border);
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        background: var(--oc2-bg-surface);
+      }
+      .mock-nav button {
+        text-align: left;
+        padding: 7px 8px;
+        border-radius: var(--oc2-radius-sm);
+        background: transparent;
+        border: 0;
+        color: var(--oc2-fg-muted);
+        font: inherit;
+        cursor: pointer;
+      }
+      .mock-nav button[data-on="true"] {
+        background: color-mix(in srgb, var(--oc2-accent) 16%, transparent);
+        color: var(--oc2-fg);
+      }
+      .mock-body {
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mock-section {
+        font-family: var(--oc2-mono);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: lowercase;
+        color: var(--oc2-fg-muted);
+        padding: 6px 0 2px;
+      }
+      .mock-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        border: 1px solid transparent;
+        border-radius: var(--oc2-radius-sm);
+        background: transparent;
+        color: var(--oc2-fg);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .mock-item[data-on="true"] {
+        border-color: var(--oc2-accent);
+        background: color-mix(in srgb, var(--oc2-accent) 14%, transparent);
+      }
+      .mock-item .meta {
+        margin-left: auto;
+        color: var(--oc2-fg-muted);
+        font-size: var(--oc2-font-label);
+      }
+      .note {
+        color: var(--oc2-fg-muted);
+        font-size: var(--oc2-font-label);
+        padding: 6px 16px 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <!-- A -->
+      <div class="opt">
+        <div class="opt-head"><strong>A</strong> agent and model in one chip, model ellipsises <span style="margin-left:auto;color:var(--oc2-success)">recommended</span></div>
+        <div class="opt-body mock-composer">
+          <div class="mock-row">
+            <button class="session-chip" type="button">
+              <span class="chip-agent">Build</span>
+              <span class="chip-sep">·</span>
+              <span class="chip-model">DeepSeek V4.1 Flash 1017</span>
+              <span class="chevron">▾</span>
+              <span class="chip-risk" title="Auto-allow is on"></span>
+            </button>
+            <div class="mock-right">
+              <div class="delivery-toggle composer-delivery" role="group">
+                <button class="delivery-seg on" type="button">Steer</button>
+                <button class="delivery-seg" type="button">Queue</button>
+              </div>
+              <span class="session-cache">68% cached</span>
+              <span class="session-context"><span class="meter"><span class="fill" style="width: 77%"></span></span><span>77% context</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="note">The model name is the only thing that truncates. The dot appears only when auto-allow is on.</div>
+      </div>
+
+      <!-- B -->
+      <div class="opt">
+        <div class="opt-head"><strong>B</strong> model only, agent as a letter badge</div>
+        <div class="opt-body mock-composer">
+          <div class="mock-row">
+            <button class="session-chip" type="button">
+              <span class="chip-agent-badge" title="Build agent">B</span>
+              <span class="chip-model">DeepSeek V4.1 Flash 1017</span>
+              <span class="chevron">▾</span>
+              <span class="chip-risk" title="Auto-allow is on"></span>
+            </button>
+            <div class="mock-right">
+              <div class="delivery-toggle composer-delivery" role="group">
+                <button class="delivery-seg on" type="button">Steer</button>
+                <button class="delivery-seg" type="button">Queue</button>
+              </div>
+              <span class="session-cache">68% cached</span>
+              <span class="session-context"><span class="meter"><span class="fill" style="width: 77%"></span></span><span>77% context</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="note">Saves the word "Build" but asks the reader to decode a letter.</div>
+      </div>
+
+      <!-- C -->
+      <div class="opt">
+        <div class="opt-head"><strong>C</strong> two chips: agent, then model</div>
+        <div class="opt-body mock-composer">
+          <div class="mock-row">
+            <button class="session-chip" type="button"><span class="chip-agent">Build</span><span class="chevron">▾</span></button>
+            <button class="session-chip" type="button">
+              <span class="chip-model">DeepSeek V4.1 Flash 1017</span>
+              <span class="chevron">▾</span>
+              <span class="chip-risk" title="Auto-allow is on"></span>
+            </button>
+            <div class="mock-right">
+              <div class="delivery-toggle composer-delivery" role="group">
+                <button class="delivery-seg on" type="button">Steer</button>
+                <button class="delivery-seg" type="button">Queue</button>
+              </div>
+              <span class="session-cache">68% cached</span>
+              <span class="session-context"><span class="meter"><span class="fill" style="width: 77%"></span></span><span>77% context</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="note">Agent stays one click away instead of two. Costs about 40px versus A.</div>
+      </div>
+
+      <!-- D -->
+      <div class="opt">
+        <div class="opt-head"><strong>D</strong> one chip, auto-allow spelled out</div>
+        <div class="opt-body mock-composer">
+          <div class="mock-row">
+            <button class="session-chip" type="button">
+              <span class="chip-agent">Build</span>
+              <span class="chip-sep">·</span>
+              <span class="chip-model">DeepSeek V4.1 Flash 1017</span>
+              <span class="chip-sep">·</span>
+              <span class="chip-agent">Auto allow</span>
+              <span class="chevron">▾</span>
+            </button>
+            <div class="mock-right">
+              <div class="delivery-toggle composer-delivery" role="group">
+                <button class="delivery-seg on" type="button">Steer</button>
+                <button class="delivery-seg" type="button">Queue</button>
+              </div>
+              <span class="session-cache">68% cached</span>
+              <span class="session-context"><span class="meter"><span class="fill" style="width: 77%"></span></span><span>77% context</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="note">No dot to learn, but the longest chip: at 800px it competes with the switch for room.</div>
+      </div>
+
+      <!-- Drawer -->
+      <div class="opt">
+        <div class="opt-head"><strong>What the chip opens</strong> one drawer, four sections, nothing nested</div>
+        <div class="mock-drawer">
+          <div class="mock-nav">
+            <button>Agent</button>
+            <button data-on="true">Model</button>
+            <button>Reasoning</button>
+            <button>Permissions</button>
+          </div>
+          <div class="mock-body">
+            <input class="filter" placeholder="Search models..." />
+            <div class="mock-section">★ favorites</div>
+            <button class="mock-item" data-on="true">DeepSeek V4.1 Flash 1017 <span class="meta">opencode</span></button>
+            <div class="mock-section">recent</div>
+            <button class="mock-item">Claude Sonnet <span class="meta">anthropic</span></button>
+            <button class="mock-item">GPT-5 <span class="meta">openai</span></button>
+            <div class="mock-section">opencode</div>
+            <button class="mock-item">big-pickle <span class="meta">default</span></button>
+          </div>
+        </div>
+        <div class="note">Sections switch in place; the model list is the one that already exists in the composer menu.</div>
+      </div>
+
+    </div>
+  </body>
+</html>

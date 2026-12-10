@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>oc2 app probe</title>
+    <link rel="stylesheet" href="../../media/webview/main.css" />
+    <script>
+      // Minimal stand-in for the extension host: answers every RPC so the real
+      // App can mount and its buttons can be clicked.
+      window.acquireVsCodeApi = () => ({
+        postMessage(msg) {
+          if (!msg || msg.type !== "rpc") return;
+          let result = null;
+          if (typeof msg.method === "string") {
+            if (msg.method.endsWith(".list")) result = [];
+            else if (msg.method === "sessions.active") result = [];
+            else if (msg.method.endsWith(".pending")) result = [];
+            else if (msg.method === "session.list") result = [];
+            else if (msg.method === "config.get") result = {};
+          }
+          setTimeout(() => {
+            window.postMessage({ type: "rpcResult", id: msg.id, ok: true, result }, "*");
+          }, 0);
+        },
+        getState() {
+          return undefined;
+        },
+        setState() {},
+      });
+    </script>
+  </head>
+  <body>
+    <script id="oc2-initial-config" type="application/json">
+      {
+        "ui": {
+          "theme": "dark",
+          "showReasoning": "collapsed",
+          "shellToolCards": "latest",
+          "editToolCards": "latest",
+          "fullShellOutput": false,
+          "messageStats": true,
+          "expandShellTools": false,
+          "expandEditTools": false,
+          "density": "compact",
+          "sendKey": "enter",
+          "sounds": true
+        },
+        "models": { "hidden": [], "favorites": [], "default": "", "recents": [] },
+        "permissions": { "mode": "askFirst" },
+        "agent": { "autoCompactThreshold": 0 },
+        "cli": { "autoUpdate": false },
+        "voice": { "enabled": false, "model": "" },
+        "server": {},
+        "workspaceDir": "D:/projects/demo-project"
+      }
+    </script>
+    <script>
+      // Surface runtime errors in the page so a screenshot carries the reason.
+      window.addEventListener("error", (e) => {
+        const pre = document.createElement("pre");
+        pre.id = "err";
+        pre.style.cssText =
+          "position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:#3a1111;color:#ffb4b4;font:11px/1.4 monospace;white-space:pre-wrap;z-index:9999";
+        pre.textContent =
+          "ERROR: " + (e.message || e.error) + "\n" + ((e.error && e.error.stack) || "");
+        document.body.appendChild(pre);
+      });
+    </script>
+    <div id="root"></div>
+    <script src="../../media/webview/main.js"></script>
+    <script>
+      // Click what a person would click, so the screenshot shows the result of
+      // the real handler rather than a hand-set state.
+      const step = new URLSearchParams(location.search).get("step") ?? "menu";
+      const selector =
+        step === "sessions"
+          ? '[aria-label="Sessions"]'
+          : step === "model"
+            ? ".composer-selectors .picker-model .selector"
+            : step === "reasoning"
+              ? ".composer-selectors .composer-reasoning .selector"
+              : step === "permission"
+                ? ".composer-selectors .composer-permission .selector"
+                : '[aria-label="More actions"]';
+      setTimeout(() => {
+        const more = document.querySelector(selector);
+        if (!more) {
+          document.title = "no button";
+          return;
+        }
+        more.click();
+        setTimeout(() => {
+          // `themes` goes one step further than `menu`: click the row that now
+          // owns the appearance settings, so the drawer is what gets shot.
+          if (step === "themes") {
+            const row = Array.from(document.querySelectorAll(".menu-item")).find((b) =>
+              (b.textContent ?? "").trim().startsWith("Themes"),
+            );
+            if (row) row.click();
+          }
+          setTimeout(() => {
+            const dialogs = document.querySelectorAll('[role="dialog"]').length;
+            const drawers = document.querySelectorAll(".drawer").length;
+            const heads = document.querySelectorAll(".drawer-head").length;
+            const probe = document.createElement("div");
+            probe.style.cssText =
+              "position:fixed;left:0;top:0;right:0;padding:6px 10px;background:#1d2b1d;color:#9ef29e;font:12px monospace;z-index:9999";
+            probe.textContent =
+              "step=" +
+              step +
+              " button=" +
+              (more.getAttribute("aria-label") ?? more.className) +
+              " dialogs=" +
+              dialogs +
+              " drawers=" +
+              drawers +
+              " heads=" +
+              heads +
+              " themes=" +
+              document.querySelectorAll(".theme-row").length +
+              " reasoning=" +
+              document.querySelectorAll(".reasoning-choice").length +
+              " bodyFirst=" +
+              (document.body.firstElementChild?.className ?? "?");
+            document.body.appendChild(probe);
+          }, 400);
+        }, 300);
+      }, 900);
+    </script>
+  </body>
+</html>

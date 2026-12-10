@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode sidebar overhaul preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #0d0d11;
+        color: #e6e6ee;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 20px;
+        color: #aaaabd;
+      }
+      .grid {
+        display: flex;
+        align-items: flex-start;
+        gap: 20px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        margin-bottom: 8px;
+        color: #c7c7d5;
+        font-size: 13px;
+      }
+      iframe {
+        display: block;
+        height: 900px;
+        border: 1px solid #3d3d4a;
+        border-radius: 10px;
+        background: #17171c;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sidebar overhaul responsive preview</h1>
+    <p>Representative dark-theme states rendered with the production webview CSS.</p>
+    <div class="grid">
+      <figure>
+        <figcaption>280px compact sidebar</figcaption>
+        <iframe src="./sidebar-ui-frame.html" title="280px sidebar" width="280"></iframe>
+      </figure>
+      <figure>
+        <figcaption>400px standard sidebar</figcaption>
+        <iframe src="./sidebar-ui-frame.html" title="400px sidebar" width="400"></iframe>
+      </figure>
+      <figure>
+        <figcaption>600px wide panel</figcaption>
+        <iframe src="./sidebar-ui-frame.html" title="600px sidebar" width="600"></iframe>
+      </figure>
+    </div>
+  </body>
+</html>

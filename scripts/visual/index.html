@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>composer harness</title>
+    <link rel="stylesheet" href="out.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--oc2-bg);
+        color: var(--oc2-fg);
+        font-family: var(--oc2-font-family, system-ui, sans-serif);
+        font-size: var(--oc2-font-size);
+      }
+      /* The webview host gives the panel its width; the harness imitates that
+         so one HTML file can be shot at every breakpoint. */
+      #root {
+        width: 100%;
+      }
+      .stage {
+        padding: 8px 10px 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Must exist before the bundle runs: lib/rpc.ts constructs its client at
+         module load and calls acquireVsCodeApi there. Calls are left
+         unanswered on purpose (they hang, they do not throw), which is enough
+         to render the composer. -->
+    <script>
+      window.acquireVsCodeApi = () => ({
+        postMessage: () => undefined,
+        getState: () => undefined,
+        setState: () => undefined,
+      });
+    </script>
+    <script id="oc2-initial-config" type="application/json">
+      { "ui": { "theme": "dark", "showReasoning": "collapsed" }, "permissions": { "mode": "autoAllow" }, "workspaceDir": "D:/projects/demo-project" }
+    </script>
+    <div id="root"></div>
+    <script src="out.js"></script>
+  </body>
+</html>

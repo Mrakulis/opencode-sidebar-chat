@@ -1,0 +1,19 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OpenCode 2">
+  <title>OpenCode 2 — Prompt</title>
+  <defs>
+    <!-- Glow centred at 50%/50%. The upstream SVG places it at cy=42%, which reads as an
+         off-centre bloom because the glyph itself is centred (and adaptive icon masks clip
+         an off-centre glow asymmetrically). resources/marketplace-icon.png is rendered from
+         geometry with this correction baked in — keep the two in sync. -->
+    <radialGradient id="glow" cx="50%" cy="50%" r="70%">
+      <stop offset="0%" stop-color="#7c5cff" stop-opacity="0.28"/>
+      <stop offset="62%" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Plate -->
+  <rect width="1024" height="1024" rx="224" fill="#17171c"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#glow)"/>
+  <!-- Glyph: prompt chevron + streaming caret -->
+  <path d="M336 340 L556 512 L336 684" fill="none" stroke="#ffffff" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="626" y="330" width="110" height="364" rx="55" fill="#7c5cff"/>
+</svg>

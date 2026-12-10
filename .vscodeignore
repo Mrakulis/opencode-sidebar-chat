@@ -1,0 +1,63 @@
+# sources & tests (shipped bundle is dist/ + media/webview/ only)
+src/**
+webview-src/**
+# companion promo screenshots are copied into media/webview/ by esbuild
+resources/companion/**
+test/**
+scripts/**
+esbuild.mjs
+*.ts
+*.tsx
+*.mjs
+tsconfig.json
+tsconfig.webview.json
+tsconfig.test.json
+tsx.env
+
+# repo / tooling
+.github/**
+.opencode/**
+.vscode/**
+.vscode-test/**
+.prettierignore
+.prettierrc.json
+out/**
+dist/*.map
+media/webview/main.css.map
+graphify-out/**
+**/.DS_Store
+.gitignore
+
+# node_modules: everything except the systray runtime pieces.
+# The companion host runs OUTSIDE the extension host and requires the
+# precompiled Go tray binary at runtime, so it must ship in the vsix.
+# `scripts/prune-systray.mjs` runs before packaging and deletes the debug
+# binaries + dev files, so the whole package can simply be re-included here.
+#
+# systray is esbuild-`external`, so its *runtime dependencies* are required by
+# `node_modules/systray/lib/index.js` at load time. Shipping only systray/ made
+# the detached host die with MODULE_NOT_FOUND before it could even open its log
+# (silent: no tray icon, no companion.log) — hence the explicit closure below.
+# `scripts/prune-systray.mjs` fails the package if this list goes stale.
+node_modules/**
+!node_modules/systray/**
+!node_modules/debug/**
+!node_modules/fs-extra/**
+!node_modules/graceful-fs/**
+!node_modules/jsonfile/**
+!node_modules/ms/**
+!node_modules/universalify/**
+
+# docs: ship only README.md and CHANGELOG.md; every other markdown is internal
+*.md
+docs/**
+!README.md
+!CHANGELOG.md
+
+# vsix output
+vsix/**
+
+# secrets
+.env
+.env.*
+*.log

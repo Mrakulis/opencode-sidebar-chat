@@ -1,0 +1,376 @@
+/**
+ * The standalone CLI builds the update service already publishes.
+ *
+ * The release channel we ask for a version (`cliChannelUrl`) also serves the
+ * binaries themselves:
+ *
+ *   GET https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-x64.tar.gz
+ *     -> 302 https://opencode.ai/files/bin/<version>/opencode-linux-x64.tar.gz
+ *
+ * VERIFIED LIVE 2026-10-27: windows-x64.zip answers 206 with
+ * `content-type: application/zip` and redirects to /files/bin/2.2.0/...; the
+ * linux tarball does the same with `application/gzip`.
+ *
+ * This matters because the CLI's own `curl` installer downloads the platform
+ * package from `registry.npmjs.org` instead (see `Updater.upgrade` on the v2
+ * branch), so where that host is reset the CLI cannot update itself even though
+ * opencode.ai is reachable. Downloading from here is the same binary from the
+ * same release, without the failing host, and it needs nothing but the `curl`
+ * and `tar` every Windows 10+ and POSIX machine already has.
+ *
+ * Kept free of the `vscode` import so all of it stays unit-testable, and so the
+ * companion and probe scripts could reuse it.
+ */
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+/** Platforms the channel publishes a standalone build for. */
+export type ArtifactPlatform = "win32" | "darwin" | "linux";
+export type ArtifactArch = "x64" | "arm64";
+
+export interface ArtifactTarget {
+  readonly platform: ArtifactPlatform;
+  readonly arch: ArtifactArch;
+  /** Built without AVX2, for CPUs that cannot be proven to have it. */
+  readonly baseline: boolean;
+  /** Linux only: musl libc build. */
+  readonly musl: boolean;
+}
+
+/** What the host says about itself, plus the two facts a probe has to supply. */
+export interface ArtifactHost {
+  readonly platform: NodeJS.Platform;
+  readonly arch: string;
+  /** Proved to have AVX2. Anything else takes the baseline build. */
+  readonly avx2: boolean;
+  /** Linux only: musl libc. */
+  readonly musl: boolean;
+}
+
+/** The update-service path every artifact hangs off (channel `latest`). */
+export const CLI_ARTIFACT_BASE = "https://opencode.ai/update/api/latest/cli/opencode";
+
+/**
+ * Which artifact this machine needs, or undefined when the channel publishes
+ * nothing for it (32-bit, riscv, anything exotic).
+ *
+ * Baseline is chosen whenever AVX2 cannot be *proved*, matching the official
+ * installer: a baseline binary runs everywhere, while a plain x64 build on a
+ * pre-AVX2 CPU dies with SIGILL. The channel only publishes baseline variants
+ * for x64, so arm64 never carries the flag.
+ */
+export function artifactTarget(host: ArtifactHost): ArtifactTarget | undefined {
+  const platform = host.platform;
+  if (platform !== "win32" && platform !== "darwin" && platform !== "linux") return undefined;
+  const arch = host.arch === "arm64" ? "arm64" : host.arch === "x64" ? "x64" : undefined;
+  if (!arch) return undefined;
+  return {
+    platform,
+    arch,
+    baseline: arch === "x64" && !host.avx2,
+    musl: platform === "linux" && host.musl,
+  };
+}
+
+/** Archive name as the channel publishes it, e.g. `opencode-linux-x64-baseline.tar.gz`. */
+export function artifactFileName(target: ArtifactTarget): string {
+  const extension = target.platform === "linux" ? "tar.gz" : "zip";
+  const suffix = `${target.baseline ? "-baseline" : ""}${target.musl ? "-musl" : ""}`;
+  return `opencode-${target.platform}-${target.arch}${suffix}.${extension}`;
+}
+
+export function artifactUrl(target: ArtifactTarget): string {
+  return `${CLI_ARTIFACT_BASE}/${artifactFileName(target)}`;
+}
+
+/** Where the official installer puts it, and therefore where we put it too. */
+export function cliInstallDir(home: string = os.homedir()): string {
+  return path.join(home, ".opencode", "bin");
+}
+
+export function cliBinaryName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "opencode.exe" : "opencode";
+}
+
+/**
+ * Is this the binary the official installer owns?
+ *
+ * The CLI answers the same question by comparing `process.execPath` with
+ * `~/.opencode/bin/opencode`, which is what makes it pick its `curl` method
+ * (and therefore the npm registry download that can fail). Only that layout is
+ * ours to replace: an npm, pnpm, bun, yarn or Homebrew install belongs to its
+ * package manager, and overwriting it would desynchronise the package database.
+ */
+export function isCurlOwned(
+  program: string,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): boolean {
+  const expected = path.join(cliInstallDir(home), cliBinaryName(platform));
+  return path.resolve(program) === path.resolve(expected);
+}
+
+/**
+ * Extraction argv for the archive we downloaded.
+ *
+ * `.tar.gz` is what Linux gets, and GNU tar needs `-z`. Windows and macOS ship
+ * bsdtar, which reads zip natively and needs no compression flag.
+ */
+export function extractArgv(
+  archive: string,
+  directory: string,
+  platform: NodeJS.Platform,
+): string[] {
+  return platform === "linux"
+    ? ["-xzf", archive, "-C", directory]
+    : ["-xf", archive, "-C", directory];
+}
+
+export interface CommandResult {
+  ok: boolean;
+  /** Failure text (stderr trimmed to the last few lines), empty on success. */
+  detail: string;
+  /** stdout on success, used by the probes that answer with a value. */
+  output?: string;
+}
+
+/** Runs one argv to completion; injectable so tests never spawn a process. */
+export type CommandRunner = (
+  program: string,
+  args: readonly string[],
+  timeoutMs: number,
+) => Promise<CommandResult>;
+
+export const defaultCommandRunner: CommandRunner = (program, args, timeoutMs) =>
+  new Promise((resolve) => {
+    execFile(
+      program,
+      [...args],
+      { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 },
+      (error, stdout, stderr) => {
+        if (!error) return resolve({ ok: true, detail: "", output: stdout.toString() });
+        const lines = `${stderr.toString()}\n${stdout.toString()}`
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0)
+          .slice(-3);
+        resolve({
+          ok: false,
+          detail: lines.length > 0 ? lines.join(" | ") : error.message,
+          output: stdout.toString(),
+        });
+      },
+    );
+  });
+
+/** Download one artifact into an existing directory. */
+export function downloadArtifact(
+  input: { url: string; destination: string; runner?: CommandRunner; timeoutMs?: number },
+  platform: NodeJS.Platform = process.platform,
+): Promise<CommandResult> {
+  const run = input.runner ?? defaultCommandRunner;
+  // -f fails on an HTTP error instead of saving an error page as the archive,
+  // -L follows the /files/bin redirect, -sS keeps the output quiet but the
+  // error readable, and --retry 2 rides out a single reset.
+  return run(
+    platform === "win32" ? "curl.exe" : "curl",
+    ["-fsSL", "--retry", "2", "-o", input.destination, input.url],
+    input.timeoutMs ?? 300_000,
+  );
+}
+
+/**
+ * Is this binary the copy npm's global prefix owns?
+ *
+ * Used only on the failure path, where the CLI cannot reach its own update
+ * service (its Bun `fetch` reset while curl and Node both worked) and npm is the
+ * one tool that can still install the release, using whatever registry or mirror
+ * the user configured. The check is deliberately narrow: the program must live
+ * under `<npm prefix>/node_modules/@opencode/cli` (or the pre-GA
+ * `@opencode-ai/cli`), so a pnpm, bun, yarn or Homebrew install is never
+ * shadowed by a second npm copy.
+ */
+export function isUnderNpmGlobal(
+  program: string,
+  prefix: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!prefix) return false;
+  const normal = (value: string): string =>
+    platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
+  const resolved = normal(program);
+  for (const name of [
+    path.join("@opencode", "cli"),
+    path.join("@opencode-ai", "cli"),
+  ]) {
+    const root = normal(path.join(prefix, "node_modules", name));
+    const relative = path.relative(root, resolved);
+    if (relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)) return true;
+  }
+  return false;
+}
+
+/** The CLI inside an extracted archive, whichever layout the channel used. */
+export function findCliBinary(root: string, name: string): string | undefined {
+  const found: string[] = [];
+  const walk = (directory: string, depth: number): void => {
+    if (depth > 4) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else if (entry.isFile() && entry.name === name) found.push(full);
+    }
+  };
+  walk(root, 0);
+  // Shallowest wins, so a top-level binary beats anything nested in a leftover
+  // directory of the same name.
+  found.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+  return found[0];
+}
+
+/** Replace the destination with `source`, which is a copy for cross-device moves. */
+function placeBinary(source: string, destination: string, platform: NodeJS.Platform): void {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const temp = `${destination}.${process.pid}.tmp`;
+  fs.copyFileSync(source, temp);
+  if (platform !== "win32") fs.chmodSync(temp, 0o755);
+  try {
+    fs.renameSync(temp, destination);
+  } catch {
+    // Windows refuses a rename onto a running image; removing first is the
+    // same operation the installer performs and still fails loudly if locked.
+    fs.rmSync(destination, { force: true });
+    fs.renameSync(temp, destination);
+  }
+}
+
+export interface ArtifactInstallResult {
+  ok: boolean;
+  detail: string;
+  /** Where the binary landed. */
+  binary?: string;
+  version?: string;
+}
+
+export interface InstallArtifactOptions {
+  platform?: NodeJS.Platform;
+  host?: Partial<ArtifactHost>;
+  home?: string;
+  runner?: CommandRunner;
+  /** Proves AVX2, so the plain build can be used. Defaults to "not proved". */
+  probeAvx2?: () => Promise<boolean>;
+  /** Linux only: proves musl. */
+  probeMusl?: () => Promise<boolean>;
+  /** Runs `<binary> --version` to prove the download is usable. */
+  probeVersion?: (binary: string) => Promise<string | undefined>;
+  /** Overrides the channel URL, so a probe can point at a local archive. */
+  url?: string;
+}
+
+/** Prove AVX2 the way the official installer does, on each platform. */
+export async function hostHasAvx2(
+  platform: NodeJS.Platform,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<boolean> {
+  if (platform === "linux") {
+    try {
+      return /\bavx2\b/.test(fs.readFileSync("/proc/cpuinfo", "utf8"));
+    } catch {
+      return false;
+    }
+  }
+  if (platform === "darwin") {
+    const result = await runner("sysctl", ["-n", "hw.optional.avx2_0"], 5_000);
+    return result.ok && /^1\b/.test((result.output ?? "").trim());
+  }
+  if (platform === "win32") {
+    const command =
+      '(Add-Type -MemberDefinition \'[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);\' -Name Kernel32 -Namespace Win32 -PassThru)::IsProcessorFeaturePresent(40)';
+    for (const program of ["powershell.exe", "pwsh.exe"]) {
+      const result = await runner(program, ["-NoProfile", "-NonInteractive", "-Command", command], 15_000);
+      if (!result.ok) continue;
+      return /true/i.test(result.output ?? "");
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Linux only: is this a musl host? Both checks the installer makes, minus ldd. */
+export async function hostUsesMusl(
+  platform: NodeJS.Platform,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<boolean> {
+  if (platform !== "linux") return false;
+  try {
+    if (fs.existsSync("/etc/alpine-release")) return true;
+  } catch {
+    /* unreadable: fall through to ldd */
+  }
+  const result = await runner("ldd", ["--version"], 5_000);
+  return /musl/i.test(`${result.output ?? ""}\n${result.detail}`);
+}
+
+/**
+ * Download, extract and install a standalone CLI build.
+ *
+ * Only ever used for a machine with no package manager, or to repair an install
+ * the official installer owns. Both cases end up at `~/.opencode/bin`, which is
+ * where that installer puts the binary, so the CLI keeps detecting `curl` as its
+ * method and nothing ends up with two copies.
+ */
+export async function installArtifactCli(
+  options: InstallArtifactOptions = {},
+): Promise<ArtifactInstallResult> {
+  const platform = options.platform ?? process.platform;
+  const runner = options.runner ?? defaultCommandRunner;
+  const home = options.home ?? os.homedir();
+  const avx2 = options.probeAvx2 ? await options.probeAvx2() : await hostHasAvx2(platform, runner);
+  const musl = options.probeMusl ? await options.probeMusl() : await hostUsesMusl(platform, runner);
+  const target = artifactTarget({
+    platform,
+    arch: options.host?.arch ?? process.arch,
+    avx2,
+    musl,
+  });
+  if (!target) {
+    return { ok: false, detail: `no standalone build is published for ${platform}/${process.arch}` };
+  }
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opencode2-download-"));
+  const archive = path.join(directory, artifactFileName(target));
+  try {
+    const download = await downloadArtifact(
+      { url: options.url ?? artifactUrl(target), destination: archive, runner },
+      platform,
+    );
+    if (!download.ok) return { ok: false, detail: download.detail };
+    const extract = await runner("tar", extractArgv(archive, directory, platform), 120_000);
+    if (!extract.ok) return { ok: false, detail: `could not unpack the download: ${extract.detail}` };
+    const name = cliBinaryName(platform);
+    const extracted = findCliBinary(directory, name);
+    if (!extracted) return { ok: false, detail: `the download did not contain ${name}` };
+    const binary = path.join(cliInstallDir(home), name);
+    try {
+      placeBinary(extracted, binary, platform);
+    } catch (error) {
+      return {
+        ok: false,
+        detail: `could not write ${binary}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    const version = options.probeVersion
+      ? await options.probeVersion(binary).catch(() => undefined)
+      : undefined;
+    return { ok: true, detail: `installed ${artifactFileName(target)}`, binary, version };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}

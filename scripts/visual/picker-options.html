@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>model picker options</title>
+    <link rel="stylesheet" href="out.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--oc2-bg);
+        color: var(--oc2-fg);
+        font-family: system-ui, sans-serif;
+        font-size: var(--oc2-font-size);
+      }
+      .page {
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .opt {
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-lg);
+        overflow: hidden;
+      }
+      .opt-head {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--oc2-border);
+        background: var(--oc2-bg-surface);
+        font-family: var(--oc2-mono);
+        font-size: 11px;
+        color: var(--oc2-fg-muted);
+      }
+      .opt-head strong {
+        color: var(--oc2-fg);
+      }
+      .opt-head em {
+        margin-left: auto;
+        font-style: normal;
+        color: var(--oc2-fg-muted);
+      }
+      .stage {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 10px 12px 12px;
+        background: var(--oc2-bg);
+      }
+      /* ---- the composer row, as it ships now ---- */
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        width: 100%;
+      }
+      .chips {
+        display: flex;
+        gap: 4px;
+        min-width: 0;
+      }
+      .chip {
+        border-color: var(--oc2-border-strong);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 34px;
+        max-width: 320px;
+        padding: 0 8px;
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-sm);
+        background: var(--oc2-bg-input);
+        color: var(--oc2-fg-subtle);
+        font: inherit;
+      }
+      .chip .label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .chev {
+        opacity: 0.7;
+        font-size: 0.8em;
+        flex: none;
+      }
+      .risk {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--oc2-warn);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--oc2-warn) 22%, transparent);
+      }
+      .actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--oc2-fg-muted);
+        font-size: var(--oc2-font-label);
+      }
+      /* ---- panels ---- */
+      .anchor {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: flex-start;
+        width: 100%;
+      }
+      .panel {
+        position: static;
+        border-color: var(--oc2-fg-muted);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px;
+        border: 1px solid var(--oc2-border-strong);
+        border-radius: var(--oc2-radius-lg);
+        background: var(--oc2-bg-menu);
+        box-shadow: var(--oc2-shadow-raised);
+      }
+      .panel .search {
+        width: 100%;
+        padding: 6px 8px;
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-sm);
+        background: var(--oc2-bg-input);
+        color: var(--oc2-fg);
+        font: inherit;
+      }
+      .tabs {
+        display: flex;
+        gap: 3px;
+      }
+      .tab {
+        flex: 1;
+        padding: 5px 6px;
+        border: 1px solid var(--oc2-border);
+        border-radius: var(--oc2-radius-sm);
+        background: var(--oc2-bg-input);
+        color: var(--oc2-fg-muted);
+        font: inherit;
+        font-size: var(--oc2-font-label);
+      }
+      .tab.on {
+        border-color: var(--oc2-accent);
+        background: color-mix(in srgb, var(--oc2-accent) 32%, transparent);
+        color: var(--oc2-fg);
+        font-weight: 600;
+      }
+      .list {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        overflow-y: auto;
+      }
+      .sec {
+        padding: 6px 6px 2px;
+        font-family: var(--oc2-mono);
+        font-size: 10px;
+        color: var(--oc2-fg-muted);
+        text-transform: lowercase;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        padding: 5px 6px;
+        border: 0;
+        border-radius: var(--oc2-radius-sm);
+        background: transparent;
+        color: var(--oc2-fg);
+        font: inherit;
+        text-align: left;
+      }
+      .item.on {
+        background: var(--oc2-bg-active);
+      }
+      .item .star {
+        margin-left: auto;
+        color: var(--oc2-fg-muted);
+      }
+      .meta {
+        font-family: var(--oc2-mono);
+        font-size: 10px;
+        color: var(--oc2-fg-muted);
+        border: 1px solid var(--oc2-border);
+        border-radius: 999px;
+        padding: 0 5px;
+      }
+      .foot {
+        width: 100%;
+        display: flex;
+        gap: 4px;
+        border-top: 1px solid var(--oc2-border);
+        padding-top: 6px;
+      }
+      .foot .chip {
+        min-height: 28px;
+        font-size: var(--oc2-font-label);
+      }
+      .note {
+        padding: 0 12px 10px;
+        color: var(--oc2-fg-muted);
+        font-size: var(--oc2-font-label);
+      }
+      .kbd {
+        font-family: var(--oc2-mono);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <!-- A -->
+      <div class="opt">
+        <div class="opt-head">
+          <strong>A</strong> popover above the chips, three tabs <em>~380 × 460, opens upward</em>
+        </div>
+        <div class="stage">
+          <div class="anchor row">
+            <div class="panel" style="width: 380px; max-height: 460px">
+              <div class="tabs">
+                <button class="tab on">Model</button>
+                <button class="tab">Reasoning</button>
+                <button class="tab">Permissions</button>
+              </div>
+              <input class="search" placeholder="Search models..." />
+              <div class="list">
+                <div class="sec">★ favorites</div>
+                <button class="item on"><span>DeepSeek V4.1 Flash 1017</span><span class="meta">opencode-go</span><span class="star">★</span></button>
+                <div class="sec">recent</div>
+                <button class="item"><span>Claude Haiku 5.5</span><span class="star">☆</span></button>
+                <button class="item"><span>GPT-5.5</span><span class="star">☆</span></button>
+                <div class="sec">opencode</div>
+                <button class="item"><span>Big Pickle</span><span class="star">☆</span></button>
+                <button class="item"><span>Beam Free</span><span class="star">☆</span></button>
+                <button class="item"><span>Gemini 4 Argon</span><span class="star">☆</span></button>
+              </div>
+            </div>
+            <div class="chips">
+              <button class="chip"><span class="label">Build</span><span class="chev">▾</span></button>
+              <button class="chip"><span class="label">DeepSeek V4.1 Flash 1017</span><span class="chev">▾</span><span class="risk"></span></button>
+            </div>
+            <div class="actions"><span>68% cached</span><span>77% ctx</span></div>
+          </div>
+        </div>
+        <div class="note">Familiar, but three tabs for what is mostly one list.</div>
+      </div>
+
+      <!-- B -->
+      <div class="opt">
+        <div class="opt-head">
+          <strong>B</strong> one popover, no tabs, reasoning and permissions pinned at the foot <em>~380 × 420</em>
+        </div>
+        <div class="stage">
+          <div class="anchor row">
+            <div class="panel" style="width: 380px; max-height: 420px">
+              <input class="search" placeholder="Search models..." />
+              <div class="list">
+                <div class="sec">★ favorites</div>
+                <button class="item on"><span>DeepSeek V4.1 Flash 1017</span><span class="meta">opencode-go</span><span class="star">★</span></button>
+                <div class="sec">opencode</div>
+                <button class="item"><span>Big Pickle</span><span class="star">☆</span></button>
+                <button class="item"><span>Beam Free</span><span class="star">☆</span></button>
+                <button class="item"><span>Claude Haiku 5.5</span><span class="star">☆</span></button>
+                <button class="item"><span>GPT-5.5</span><span class="star">☆</span></button>
+              </div>
+              <div class="foot">
+                <button class="chip"><span class="label">Reasoning: default</span><span class="chev">▾</span></button>
+                <button class="chip"><span class="label">Permissions: Auto allow</span><span class="risk"></span></button>
+              </div>
+            </div>
+            <div class="chips">
+              <button class="chip"><span class="label">Build</span><span class="chev">▾</span></button>
+              <button class="chip"><span class="label">DeepSeek V4.1 Flash 1017</span><span class="chev">▾</span><span class="risk"></span></button>
+            </div>
+            <div class="actions"><span>68% cached</span><span>77% ctx</span></div>
+          </div>
+        </div>
+        <div class="note">One surface, no tab switching: the list is the point, and the two settings sit where you can see their current value.</div>
+      </div>
+
+      <!-- C -->
+      <div class="opt">
+        <div class="opt-head">
+          <strong>C</strong> bottom sheet over the panel, three tabs <em>full width × 58% height</em>
+        </div>
+        <div class="stage" style="height: 300px; display: flex; align-items: flex-end">
+          <div class="anchor row" style="width: 100%">
+            <div
+              class="panel"
+              style="left: 0; right: 0; width: auto; max-height: 260px; border-radius: 14px 14px 0 0"
+            >
+              <div style="width: 36px; height: 3px; border-radius: 2px; background: var(--oc2-border-strong); margin: 0 auto 4px"></div>
+              <div class="tabs">
+                <button class="tab on">Model</button>
+                <button class="tab">Reasoning</button>
+                <button class="tab">Permissions</button>
+              </div>
+              <input class="search" placeholder="Search models..." />
+              <div class="list">
+                <div class="sec">★ favorites</div>
+                <button class="item on"><span>DeepSeek V4.1 Flash 1017</span><span class="meta">opencode-go</span><span class="star">★</span></button>
+                <div class="sec">opencode</div>
+                <button class="item"><span>Big Pickle</span><span class="star">☆</span></button>
+              </div>
+            </div>
+            <div class="chips">
+              <button class="chip"><span class="label">Build</span><span class="chev">▾</span></button>
+              <button class="chip"><span class="label">DeepSeek V4.1 Flash 1017</span><span class="chev">▾</span><span class="risk"></span></button>
+            </div>
+            <div class="actions"><span>68% cached</span><span>77% ctx</span></div>
+          </div>
+        </div>
+        <div class="note">Most room for the list, biggest interruption. Fine on a phone-sized panel, heavy on a wide one.</div>
+      </div>
+
+      <!-- D -->
+      <div class="opt">
+        <div class="opt-head">
+          <strong>D</strong> small menu: favourites and recents only, search on demand <em>~300 × 210</em>
+        </div>
+        <div class="stage">
+          <div class="anchor row">
+            <div class="panel" style="width: 300px">
+              <div class="sec">★ favorites</div>
+              <button class="item on"><span>DeepSeek V4.1 Flash 1017</span><span class="star">★</span></button>
+              <div class="sec">recent</div>
+              <button class="item"><span>Big Pickle</span><span class="star">☆</span></button>
+              <button class="item"><span>GPT-5.5</span><span class="star">☆</span></button>
+              <div class="foot" style="border-top: 0; padding-top: 2px">
+                <button class="chip"><span class="label">Search all models…</span></button>
+              </div>
+            </div>
+            <div class="chips">
+              <button class="chip"><span class="label">Build</span><span class="chev">▾</span></button>
+              <button class="chip"><span class="label">DeepSeek V4.1 Flash 1017</span><span class="chev">▾</span><span class="risk"></span></button>
+            </div>
+            <div class="actions"><span>68% cached</span><span>77% ctx</span></div>
+          </div>
+        </div>
+        <div class="note">Fastest for the common case (a handful of models you reuse), but a second step for anything else, and Reasoning and Permissions need their own home.</div>
+      </div>
+    </div>
+  </body>
+</html>
