@@ -70,6 +70,8 @@ function makeService(
     repair?: { ok: boolean; detail: string; version?: string } | null;
     /** The CLI's own `update` policy, when its config states one. */
     policy?: "disable" | "notify" | "auto";
+    /** Defer the upgrade completion so a concurrent call can be tested. */
+    upgradeGate?: Promise<void>;
   } = {},
 ) {
   const events: CliUpdateState[] = [];
@@ -123,6 +125,7 @@ function makeService(
     },
     runUpgrade: async (cli, args) => {
       upgrades.push([cli.program, ...args]);
+      if (over.upgradeGate) await over.upgradeGate;
       return over.install ?? { ok: true, detail: "upgrade finished" };
     },
     installPlan: async () => over.installPlan ?? ["npm install -g @opencode/cli@latest"],
@@ -214,10 +217,19 @@ describe("CliUpdateService.check", () => {
   });
 
   it("does not re-probe while a manual check re-offers (it always asks)", async () => {
-    const { service } = makeService({ version: "2.0.1" });
+    const { service, fetches } = makeService({ version: "2.0.1" });
     await service.check({ manual: true });
     const state = await service.check({ manual: true });
     assert.equal(state.latest, "2.0.5");
+    assert.equal(fetches(), 2, "a manual check must actually ask the channel again");
+  });
+
+  it("does not re-query the channel on every activation after a failed check", async () => {
+    const { service, fetches } = makeService({ version: "2.0.1", registry: new Error("offline") });
+    await service.check();
+    assert.equal(fetches(), 1);
+    await service.check();
+    assert.equal(fetches(), 1, "a remembered failed verdict is still inside the rate limit");
   });
 
   it("reports a missing CLI instead of pretending", async () => {
@@ -294,6 +306,29 @@ describe("CliUpdateService.update", () => {
     await service.check({ manual: true });
     await service.update();
     assert.deepEqual(upgrades, [["/home/me/.opencode/bin/opencode", "upgrade"]]);
+  });
+
+  it("ignores a second update while the first is still in flight", async () => {
+    let release: () => void = () => undefined;
+    const upgradeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { service, upgrades, restarts } = makeService({
+      version: "2.0.1",
+      versions: ["2.0.1", "2.0.5"],
+      upgradeGate,
+    });
+    await service.check({ manual: true });
+    const first = service.update();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = await service.update();
+    assert.equal(upgrades.length, 1, "concurrent update must not spawn a second upgrade");
+    assert.equal(second.updating, true);
+    release();
+    const final = await first;
+    assert.equal(upgrades.length, 1);
+    assert.equal(restarts.length, 1);
+    assert.equal(final.updateAvailable, false);
   });
 
   it("never stops the service to update, even when the binary is locked", async () => {

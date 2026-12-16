@@ -17,8 +17,9 @@
               <span class="header-live-dot"></span><span class="header-live-label">Working</span>
             </span>
             <button class="iconbtn header-new-session" aria-label="New session">＋</button>
-            <button class="iconbtn iconbtn-dot mobile-beta" aria-label="Mobile companion">▯</button>
-            <button class="iconbtn header-review-button" aria-label="Review changes">±</button>
+            <button class="iconbtn iconbtn-dot mobile-pill companion-on" aria-label="Pair phone">
+              <span class="mobile-pill-label">Pair phone</span>
+            </button>
             <button class="iconbtn" aria-label="Settings">⚙</button>
             <button class="iconbtn" aria-label="More actions">•••</button>
           </div>
@@ -147,31 +148,16 @@
           </div>
         </div>
         <div class="composer-selectors">
-          <div class="composer-primary-selectors">
-            <div class="picker composer-agent">
-              <button class="selector">
-                <span class="selector-label">Build</span><span class="chevron">▾</span>
+          <div class="composer-chips">
+            <div class="picker composer-agent-chip">
+              <button class="composer-chip" title="Agent: Build">
+                <span class="chip-label">Build</span><span class="chevron">▾</span>
               </button>
             </div>
-            <div class="picker picker-model composer-model">
-              <button class="selector">
-                <span class="selector-label">Space Bunny Free</span><span class="chevron">▾</span>
-              </button>
-            </div>
+            <button class="composer-chip composer-chip-model" title="Model: Space Bunny Free">
+              <span class="chip-label">Space Bunny Free</span><span class="chevron">▾</span>
+            </button>
           </div>
-          <div class="composer-center-selectors">
-            <div class="picker composer-run-settings composer-reasoning">
-              <button class="selector">
-                <span class="selector-label">High</span><span class="chevron">▾</span>
-              </button>
-            </div>
-            <div class="picker composer-permission">
-              <button class="selector">
-                <span class="selector-label">Ask first</span><span class="chevron">▾</span>
-              </button>
-            </div>
-          </div>
-          <span class="spacer"></span>
           <div class="composer-actions-right">
             <div
               class="delivery-toggle composer-delivery"
@@ -210,7 +196,7 @@
           document.body.dataset.viewportWidth = String(innerWidth);
           const status = document.querySelector(".session-status");
           const context = document.querySelector(".session-context");
-          const run = document.querySelector(".composer-run-settings .selector");
+          const run = document.querySelector(".composer-chip-model");
           document.body.dataset.statusRect = status
             ? JSON.stringify({
                 x: status.getBoundingClientRect().x,

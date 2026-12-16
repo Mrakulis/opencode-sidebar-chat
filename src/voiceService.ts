@@ -96,6 +96,8 @@ export type VoiceSink = {
 
 export class VoiceService {
   private running = false;
+  /** Synchronous guard so two rapid open() calls cannot both mint and open. */
+  private opening = false;
   private deadline = 0;
   private failures = 0;
   private timer: unknown;
@@ -132,12 +134,21 @@ export class VoiceService {
    * daemon refuses later (its own message is more precise and wins there).
    */
   async open(): Promise<VoiceOpenResult> {
-    if (this.running) {
+    if (this.running || this.opening) {
       return {
         kind: "unavailable",
         reason: "A voice session is already open. Finish that one, or close its browser tab.",
       };
     }
+    this.opening = true;
+    try {
+      return await this.openNow();
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  private async openNow(): Promise<VoiceOpenResult> {
     let models: string[];
     let providers: string[];
     try {
@@ -208,6 +219,10 @@ export class VoiceService {
 
   /** Begin watching (also the seam the tests drive directly). */
   start(now = this.now()): void {
+    if (this.timer !== undefined) {
+      this.clear(this.timer);
+      this.timer = undefined;
+    }
     this.running = true;
     this.failures = 0;
     this.deadline = now + VOICE_POLL_MAX_MS;

@@ -27,6 +27,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Keys that can mutate a prototype instead of creating an own property. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /**
  * The `info` of every config DOCUMENT in a `config.get()` payload, in the order
  * the daemon returned them.
@@ -55,7 +58,10 @@ function cloneValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(cloneValue);
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value)) out[key] = cloneValue(nested);
+    for (const [key, nested] of Object.entries(value)) {
+      if (UNSAFE_KEYS.has(key)) continue;
+      out[key] = cloneValue(nested);
+    }
     return out;
   }
   return value;
@@ -63,6 +69,7 @@ function cloneValue(value: unknown): unknown {
 
 function mergeInto(base: Record<string, unknown>, next: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(next)) {
+    if (UNSAFE_KEYS.has(key)) continue;
     const previous = base[key];
     if (isPlainObject(previous) && isPlainObject(value)) mergeInto(previous, value);
     else base[key] = cloneValue(value);

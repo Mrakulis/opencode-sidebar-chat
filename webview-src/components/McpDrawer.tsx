@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../lib/rpc";
+import { formatArgv, parseArgv } from "../lib/mcpArgv";
 import { Drawer } from "./Drawer";
 
 type ServerStatus =
@@ -167,7 +168,11 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       setName(server.name);
       setKind(isLocal ? "local" : "remote");
       setUrl(typeof cfg.url === "string" ? cfg.url : "");
-      setCommand(Array.isArray(cfg.command) ? (cfg.command as string[]).join(" ") : "");
+      setCommand(
+        Array.isArray(cfg.command)
+          ? formatArgv(cfg.command.filter((part): part is string => typeof part === "string"))
+          : "",
+      );
       setEnvDraft(formatEnv(cfg.environment));
       setCwd(typeof cfg.cwd === "string" ? cfg.cwd : "");
       setDisabled(cfg.disabled === true);
@@ -209,7 +214,7 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
           },
         });
       } else {
-        const argv = command.trim().split(/\s+/).filter(Boolean);
+        const argv = parseArgv(command);
         const environment = parseEnv(envDraft);
         await rpc.call("mcp.add", {
           name: clean,
@@ -304,7 +309,7 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       const attempt = await rpc.call<{ url?: string }>("integration.oauthConnect", {
         integrationID: s.integrationID,
       });
-      if (attempt.url) window.open(attempt.url, "_blank");
+      if (attempt.url) await rpc.call("url.open", { url: attempt.url });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

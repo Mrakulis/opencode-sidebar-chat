@@ -32,11 +32,11 @@ const RULES = [
   { re: /\.test\.ts\b|\bprobe\b/i, label: "TEST OR PROBE" },
   { re: /npm run|\bnpx\b|\bvsce\b|\bovsx\b/, label: "BUILD COMMAND" },
   { re: /\bRPC\b|\brpc\b/, label: "RPC SURFACE" },
-  { re: /\bCI\b|\bworkflows?\b/, label: "RELEASE MACHINERY" },
+  { re: /\bCI\b|\.github\/workflows|GitHub Actions/, label: "RELEASE MACHINERY" },
   { re: /@opencode\/client|@opencode-ai\//, label: "INTERNAL DEPENDENCY" },
   { re: /\baudit\b|\bbloat\b/i, label: "INTERNAL AUDIT" },
   { re: /\b(?:MEMORY|WIRE-CONTRACT|UNIMPLEMENTED-OC-FEATURES|SPRINT|RELEASE|PUBLISH|CHANGELOG-INTERNAL)\.md\b/, label: "INTERNAL DOCUMENT" },
-  { re: /\bdocs\b/, label: "INTERNAL DOCS" },
+  { re: /\bdocs\s+(?:folder|directory|tree)\b/i, label: "INTERNAL DOCS" },
 ];
 
 const publicLines = fs.readFileSync(PUBLIC, "utf8").split(/\r?\n/);

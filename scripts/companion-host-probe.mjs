@@ -135,9 +135,23 @@ console.log(
 // (otherwise it would adopt the first via EADDRINUSE and prove nothing).
 const settle = path.join(stateDir, "companion.stop");
 fs.writeFileSync(settle, "stop", "utf8");
+let firstStopped = false;
 for (let i = 0; i < 20; i++) {
   await new Promise((r) => setTimeout(r, 250));
-  if (!(await health())) break;
+  if (!(await health())) {
+    firstStopped = true;
+    break;
+  }
+}
+if (!firstStopped) {
+  fail(`first host (pid ${first.pid}) still answers after the stop marker`);
+  try {
+    process.kill(first.pid, "SIGTERM");
+  } catch {}
+  try {
+    process.kill(first.pid, "SIGKILL");
+  } catch {}
+  process.exit(1);
 }
 console.log("[probe] first host stopped; port free");
 
@@ -448,54 +462,71 @@ if (!thirdHealth) {
       await new Promise((r) => setTimeout(r, 250));
     }
 
-    if (!ready) {
-      fail("burst: no host became healthy");
-    } else {
-      // Losers must be gone within a moment of losing the bind.
-      await new Promise((r) => setTimeout(r, 3_000));
-      const alive = children.filter((child) => {
-        try {
-          process.kill(child.pid, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      });
-      let log = "";
-      try {
-        log = fs.readFileSync(path.join(burstDir, "companion.log"), "utf8");
-      } catch {}
-      const started = log
-        .split("\n")
-        .filter((line) => line.includes("companion host ready")).length;
-      const duplicates = log
-        .split("\n")
-        .filter((line) => line.includes("exiting as a duplicate")).length;
-      let runtimePid;
-      try {
-        runtimePid = JSON.parse(fs.readFileSync(path.join(burstDir, "companion.json"), "utf8")).pid;
-      } catch {}
-
-      if (alive.length !== 1) {
-        fail(`burst: ${alive.length} hosts still alive, expected exactly 1`);
-      } else if (started !== 1) {
-        fail(`burst: ${started} hosts logged "ready", expected 1`);
-      } else if (duplicates !== 2) {
-        fail(`burst: ${duplicates} hosts logged "exiting as a duplicate", expected 2`);
-      } else if (runtimePid !== ready.pid) {
-        fail(`burst: companion.json names pid ${runtimePid}, the listener is ${ready.pid}`);
+    try {
+      if (!ready) {
+        fail("burst: no host became healthy");
       } else {
-        console.log(
-          `[probe] burst: exactly one host survived (pid=${ready.pid}), 2 duplicates exited, ` +
-            "companion.json names the listener",
-        );
-      }
+        // Losers must be gone within a moment of losing the bind.
+        await new Promise((r) => setTimeout(r, 3_000));
+        const alive = children.filter((child) => {
+          try {
+            process.kill(child.pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        let log = "";
+        try {
+          log = fs.readFileSync(path.join(burstDir, "companion.log"), "utf8");
+        } catch {}
+        const started = log
+          .split("\n")
+          .filter((line) => line.includes("companion host ready")).length;
+        const duplicates = log
+          .split("\n")
+          .filter((line) => line.includes("exiting as a duplicate")).length;
+        let runtimePid;
+        try {
+          runtimePid = JSON.parse(
+            fs.readFileSync(path.join(burstDir, "companion.json"), "utf8"),
+          ).pid;
+        } catch {}
 
-      // Clean up via the marker every host watches.
-      fs.writeFileSync(path.join(burstDir, "companion.stop"), "stop", "utf8");
+        if (alive.length !== 1) {
+          fail(`burst: ${alive.length} hosts still alive, expected exactly 1`);
+        } else if (started !== 1) {
+          fail(`burst: ${started} hosts logged "ready", expected 1`);
+        } else if (duplicates !== 2) {
+          fail(`burst: ${duplicates} hosts logged "exiting as a duplicate", expected 2`);
+        } else if (runtimePid !== ready.pid) {
+          fail(`burst: companion.json names pid ${runtimePid}, the listener is ${ready.pid}`);
+        } else {
+          console.log(
+            `[probe] burst: exactly one host survived (pid=${ready.pid}), 2 duplicates exited, ` +
+              "companion.json names the listener",
+          );
+        }
+      }
+    } finally {
+      // Clean up via the marker every host watches, even after a failed burst.
+      try {
+        fs.writeFileSync(path.join(burstDir, "companion.stop"), "stop", "utf8");
+      } catch {}
+      let stopped = false;
       for (let i = 0; i < 24; i++) {
         await new Promise((r) => setTimeout(r, 250));
-        if (!(await healthAt(burstPort))) break;
+        if (!(await healthAt(burstPort))) {
+          stopped = true;
+          break;
+        }
+      }
+      if (!stopped) {
+        for (const child of children) {
+          try {
+            process.kill(child.pid, "SIGTERM");
+          } catch {}
+        }
       }
       fs.rmSync(burstDir, { recursive: true, force: true });
     }

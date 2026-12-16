@@ -50,8 +50,17 @@ async function probe(method, path, body) {
         tag = text.slice(0, 40).replace(/\s+/g, " ");
       }
     }
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    const allow = (res.headers.get("allow") ?? "")
+      .toUpperCase()
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    // The daemon's web UI answers unknown GET paths with 200 text/html, and an
+    // unknown POST is a 405. Treat both as missing rather than as a live route.
+    const htmlFallback = contentType.includes("text/html");
+    const methodMissing = res.status === 405 && !allow.includes(method.toUpperCase());
     const verdict =
-      res.status === 404 && tag === ""
+      htmlFallback || methodMissing || (res.status === 404 && tag === "")
         ? "ROUTE MISSING"
         : res.status === 404
           ? `route exists (${tag})`

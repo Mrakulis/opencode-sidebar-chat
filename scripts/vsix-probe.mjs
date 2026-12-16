@@ -88,6 +88,13 @@ if (!vsix || !fs.existsSync(vsix)) {
   process.exit(1);
 }
 
+// A stray host from an earlier run would answer health on this fixed port,
+// make the tray log check fail, and receive the final kill meant for our host.
+if (await health()) {
+  fail(`port ${PORT} already answers /opencode2/health; stop the stray host first`);
+  process.exit(1);
+}
+
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-vsix-probe-"));
 extract(vsix, work);
 console.log(`[probe] ${path.basename(vsix)} -> ${work}`);
@@ -177,5 +184,6 @@ if (!stopped) {
 } else {
   console.log("[probe] packaged host stopped cleanly via marker file");
 }
+fs.rmSync(work, { recursive: true, force: true });
 
 if (!process.exitCode) console.log("PASS: the packaged vsix runs the detached host + tray");

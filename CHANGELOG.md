@@ -6,6 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- **A waiting approval or question stays with its chat.** Switching sessions no longer clears pending permission and question cards, and retry status now belongs to the session that produced it.
+- **Sending keeps your mentions and does not jump the gun while you compose.** Mentions attached to a message were being dropped on the way out. Text composed with an input method editor is no longer sent partway through, and a pending attachment is no longer lost when you send or switch sessions.
+- **Saving settings and editing files is safer.** Two provider settings saves made at the same time can no longer overwrite each other, MCP server commands with spaces or quotes are passed correctly, and a configured cleanup can no longer target a drive or filesystem root. Config files saved with a UTF-8 byte order marker now load correctly.
+- **Remote terminal, companion and voice connections are sturdier.** Voice links can be opened once, a rejected connection reports its error once, and stalled companion requests, uploads and terminal streams now time out instead of hanging. The companion also refuses file requests that are not regular files or exceed its size limit.
+- **Panels keep the right data in front of you.** Drawers now discard late replies, keep unsaved edits while open, stop duplicate terminal output, and handle a cleared number field without saving zero. Opening an OAuth link hands it to your browser, and clearing the selection clears what the copy command would copy.
+- **Artifacts work again on current OpenCode versions.** Listing and previewing published artifacts had been calling an older route shape and answered "not available"; the current plural routes are used now.
+- **Updates are checked once per rate limit and never run twice.** A failed automatic update check no longer repeats on every window start, and pressing update while one is already running no longer starts a second updater.
+- **Small display fixes.** Long message boxes scroll within their height limit, reduced-motion settings reach the remaining animated controls, and text that merely looks like a system reminder is no longer hidden.
+- **The composer footer is compact again and shows the reasoning level.** The agent and model chips are joined by a softer-toned reasoning chip that opens straight to the reasoning choices. The Steer/Queue switch and the stacked context and cache readings stay pinned to the right edge, and on narrow panels the controls share a compact two-row layout.
+
+### Changed
+
+- **Third-party notices are current.** They name the installed OpenCode client version and the additional packages the extension ships with.
+
 ## [1.25.0] - 2026-12-10
 
 - **Automations can run on demand, and background jobs can be cancelled.** The Automations panel gains a Run now button (the schedule itself does not move), and a background job that is still running in the shell panel can be cancelled there instead of only watched.

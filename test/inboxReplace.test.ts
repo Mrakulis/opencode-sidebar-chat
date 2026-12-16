@@ -198,6 +198,14 @@ describe("inboxReplace", () => {
     assert.deepEqual(h.calls, []);
   });
 
+  it("reconciles a committed edit from message history when both inbox ids are gone", async () => {
+    const h = harness({ initial: [] });
+    h.messages.push({ id: input.replacementID, type: "user", text: "edited" });
+    const result = await h.api.inboxReplace(input);
+    assert.equal(result.ok, true);
+    assert.deepEqual(h.calls, []);
+  });
+
   it("finishes the steer step when the original is gone and replacement is parked", async () => {
     const h = harness({ initial: [userRow(input.replacementID)] });
     const result = await h.api.inboxReplace({ ...input, delivery: "steer" });

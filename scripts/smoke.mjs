@@ -39,32 +39,39 @@ if (process.env.OPENCODE_BASE_URL) {
 const health = await client.server.info();
 console.log(`health: v${health.version} pid ${health.pid} — OK`);
 
+/** Some list routes answer a bare array while others wrap in `{ data }`. */
+const rowsOf = (res) => (Array.isArray(res) ? res : (res?.data ?? []));
+
 const models = await client.model.list();
-console.log(`models: ${models.data.filter((m) => m.enabled).length} enabled — OK`);
+const modelRows = rowsOf(models);
+console.log(`models: ${modelRows.filter((m) => m.enabled).length} enabled — OK`);
 
 const cmds = await client.command.list();
+const commandRows = rowsOf(cmds);
 console.log(
-  `commands: ${cmds.data.length} (${cmds.data
+  `commands: ${commandRows.length} (${commandRows
     .slice(0, 5)
     .map((c) => c.name)
     .join(", ")}) — OK`,
 );
 
 const skills = await client.skill.list();
+const skillRows = rowsOf(skills);
 console.log(
-  `skills: ${skills.data.length} (${skills.data
+  `skills: ${skillRows.length} (${skillRows
     .slice(0, 5)
     .map((s) => s.name)
     .join(", ")}) — OK`,
 );
 
 const perms = await client.permission.saved.list();
+const permRows = rowsOf(perms);
 console.log(
-  `saved permissions: ${Array.isArray(perms.data) ? perms.data.length : (perms.data?.length ?? 0)} — OK (bare-array shape: ${Array.isArray(perms.data) ? "no" : "yes"})`,
+  `saved permissions: ${permRows.length} — OK (bare-array shape: ${Array.isArray(perms) ? "yes" : "no"})`,
 );
 
 const forms = await client.form.list();
-console.log(`pending form requests: ${(forms.data ?? []).length} — OK`);
+console.log(`pending form requests: ${rowsOf(forms).length} — OK`);
 
 // Session-create + PROMPT canary: the webview's New Session flow depends on
 // both a usable `id` coming back from this call AND a model binding that can
@@ -72,7 +79,7 @@ console.log(`pending form requests: ${(forms.data ?? []).length} — OK`);
 // server default failed every prompt, silently). We create with an explicit,
 // catalog-validated free Zen model, prompt it, and classify the outcome.
 {
-  const rows = Array.isArray(models.data) ? models.data : (models.data ?? []);
+  const rows = modelRows;
   const zen = rows.filter((m) => {
     if (m.providerID !== "opencode" || m.enabled === false) return false;
     const costRows = Array.isArray(m.cost) ? m.cost : [m.cost];

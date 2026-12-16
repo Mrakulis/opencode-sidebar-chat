@@ -43,6 +43,8 @@ export interface StartLockFs {
   read(file: string): string | undefined;
   /** Last-modified time in epoch ms, or undefined when it cannot be read. */
   mtimeMs(file: string): number | undefined;
+  /** Move a file aside; false when the source is missing or the move fails. */
+  rename(from: string, to: string): boolean;
   /** Best-effort delete. */
   remove(file: string): void;
 }
@@ -72,6 +74,14 @@ export function nodeStartLockFs(): StartLockFs {
         return nodeFs.statSync(file).mtimeMs;
       } catch {
         return undefined;
+      }
+    },
+    rename(from, to) {
+      try {
+        nodeFs.renameSync(from, to);
+        return true;
+      } catch {
+        return false;
       }
     },
     remove(file) {
@@ -154,7 +164,8 @@ export function acquireStartLock(
   // Someone holds it. A live holder is spawning right now; an unreadable record
   // falls back to the file's age, because an empty file is the one-moment gap
   // between `wx` create and the write that follows it.
-  const record = parseRecord(fs.read(file));
+  const staleRaw = fs.read(file);
+  const record = parseRecord(staleRaw);
   const since = record.at ?? fs.mtimeMs(file) ?? 0;
   const fresh = since > 0 && now - since < START_LOCK_MS;
   if (record.pid !== undefined) {
@@ -164,11 +175,29 @@ export function acquireStartLock(
   }
 
   // Stale: the holder died, or it has been "starting" far longer than a start
-  // can take. Drop it and race for the create once, so two stealers cannot both
-  // win.
-  fs.remove(file);
+  // can take. Move the exact record we judged aside atomically, then confirm it
+  // is still that record; if a peer created a fresh lock in between, restore
+  // it instead of deleting it, so two stealers cannot both win.
+  const aside = `${file}.stale-${pid}-${now}-${++stealSequence}`;
+  if (!fs.rename(file, aside)) {
+    const retry = take();
+    if (retry.acquired) return retry;
+    const current = parseRecord(fs.read(file));
+    return { acquired: false, ...(current.pid !== undefined ? { holder: current.pid } : {}) };
+  }
+  const moved = fs.read(aside);
+  if (staleRaw !== undefined && moved !== staleRaw) {
+    fs.createExclusive(file, moved ?? "");
+    fs.remove(aside);
+    const current = parseRecord(fs.read(file));
+    return { acquired: false, ...(current.pid !== undefined ? { holder: current.pid } : {}) };
+  }
+  fs.remove(aside);
   const second = take();
   if (second.acquired) return second;
   const again = parseRecord(fs.read(file));
   return { acquired: false, ...(again.pid !== undefined ? { holder: again.pid } : {}) };
 }
+
+/** Unique suffix for a moved-aside stale lock within this process. */
+let stealSequence = 0;

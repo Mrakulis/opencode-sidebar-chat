@@ -115,6 +115,7 @@
       const frame = (w, busy, variant) => {
         const f = document.createElement("iframe");
         f.width = String(w);
+        f.title = w + "px, " + (busy ? "run active" : "idle") + ", variant " + variant;
         f.src = "index.html?w=" + w + "&busy=" + (busy ? 1 : 0) + "&variant=" + variant;
         return f;
       };

@@ -1999,7 +1999,7 @@ so say so when nothing
   color: var(--oc2-tool-shell);
 }
 .cm-com {
-  color: var(--oc2-border);
+  color: var(--oc2-fg-muted);
   font-style: italic;
 }
 .codemode-calls {
@@ -3369,7 +3369,8 @@ shown before the user commits to it. */
   line-height: 1.45;
   flex: 1;
   min-width: 0;
-  overflow-y: hidden;
+  overflow-y: auto;
+  max-height: 40vh;
   min-height: calc(1.45em + var(--oc2-space-2) * 2 + 2px);
   field-sizing: content;
 }
@@ -6084,7 +6085,7 @@ never an
 
 /* The card prints its own state,
 so the generic running dot would double it. */
-.subagent-card .tool-head::after {
+.tool-card.subagent-card .tool-head::after {
   content: none;
 }
 
@@ -7130,6 +7131,13 @@ so a transition
     --oc2-dur-3: 0ms;
   }
   .streaming-caret,
+  .reasoning-caret,
+  .header-live-state.busy .header-live-dot,
+  .call-dot.running,
+  .call-dot.streaming,
+  .call-dot.pending,
+  .session-dot.running,
+  .session-background-dot,
   .skeleton-row,
   .drawer,
   .drawer-backdrop {
@@ -7163,13 +7171,15 @@ one weight,
 one line: the picker groups
  * share the selector's own padding rhythm,
 the toggle becomes a quiet
- * segmented control {
+ * segmented control. */
+.composer-chips {
   gap: 2px;
 }
 
 /* The model name may truncate,
 but not below the words that identify it: with
- * no floor the ellipsis takes "DeepSeek V4.1 Flash 1017" down to "Dee…" {
+ * no floor the ellipsis takes "DeepSeek V4.1 Flash 1017" down to "Dee…" */
+.composer-chip-model .chip-label {
   min-width: 6em;
 }
 
@@ -7194,13 +7204,15 @@ and it is where the "Build ... ▾ DeepSeek ... ▾" spacing came
 * and that track is `auto`,
 so it grew with the panel and parked the group in
  * the middle: a 200px hole between the model and "default" on a wide panel,
-* with the row reading as two unrelated clusters. Every picker hugs the left
- * now {
-  justify-self: start;
+ * with the row reading as two unrelated clusters. Every picker hugs the left
+ * now. */
+.composer-chips .picker {
+  justify-content: flex-start;
 }
 
 /* One shade for the four pickers. The reasoning picker alone was
- * `--oc2-fg-muted` while its siblings were `--oc2-fg-subtle` {
+ * `--oc2-fg-muted` while its siblings were `--oc2-fg-subtle`. */
+.composer-chip {
   color: var(--oc2-fg-subtle);
 }
 
@@ -7259,7 +7271,8 @@ and its label ellipsises at that floor.
  * Do NOT put `overflow: hidden` on the two groups: the dropdown panels those
  * pickers open are absolutely positioned inside them,
 and clipping the group
- * clipped every menu shut. The clipping belongs on `.selector` {
+ * clipped every menu shut. The clipping belongs on the picker itself. */
+.composer-chips .picker {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
@@ -7540,21 +7553,32 @@ because
 .composer-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: var(--oc2-control-md);
   min-width: 0;
   padding: 0 8px;
-  border: 1px solid var(--oc2-border);
-  border-radius: var(--oc2-radius-sm);
-  background: var(--oc2-bg-input);
-  color: var(--oc2-fg-subtle);
+  border: 1px solid color-mix(in srgb, var(--oc2-border) 72%, transparent);
+  border-radius: var(--oc2-radius);
+  background: color-mix(in srgb, var(--oc2-fg) 4%, transparent);
+  color: var(--oc2-fg-muted);
   font: inherit;
   cursor: pointer;
 }
 
-.composer-chip:hover {
-  background: var(--oc2-bg-hover);
+.composer-chip .chevron {
+  opacity: 0.68;
+}
+
+.composer-chip:hover,
+.composer-chip[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--oc2-border-strong) 75%, transparent);
+  background: color-mix(in srgb, var(--oc2-fg) 7%, transparent);
   color: var(--oc2-fg);
+}
+
+.composer-chip:hover .chevron,
+.composer-chip[aria-expanded="true"] .chevron {
+  opacity: 1;
 }
 
 .composer-chip .chip-label {
@@ -7690,11 +7714,137 @@ because
   font-size: var(--oc2-font-label);
 }
 
+/* ---------- compact composer footer: chips, delivery and status ----------
+ * The old four-picker grid rules still target the session status inside the
+ * action cluster and parked it away from the chips. Keep the footer compact:
+ * chips (including the current reasoning level) sit on the left, with
+ * follow-up delivery and the status cluster pinned to the right edge. Above
+ * 800px the status stays inline; at <=800px it returns to its stacked reading
+ * (context label, meter, cache). When the row cannot hold both groups, the
+ * footer wraps at <=520px and the status stays pinned right on its own row. */
+.composer-selectors > .composer-actions-right {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--oc2-space-2);
+  margin: 0 0 0 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.composer-chips {
+  flex: 0 1 auto;
+  gap: var(--oc2-space-1);
+}
+
+.composer-chips > .composer-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.composer-chips > .composer-chip-reasoning {
+  flex: 0 0 auto;
+  max-width: 96px;
+}
+
+.composer-chip-reasoning .chip-label {
+  max-width: 72px;
+}
+
+.composer-selectors > .composer-actions-right .session-status {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--oc2-space-2);
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.composer-selectors > .composer-actions-right .session-cache,
+.composer-selectors > .composer-actions-right .session-context {
+  display: inline-flex;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  order: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 4px;
+  overflow: visible;
+}
+
+.composer-selectors > .composer-actions-right .session-context {
+  gap: 4px;
+}
+
+.composer-selectors > .composer-actions-right .session-context .meter {
+  display: inline-block;
+  flex: 0 1 36px;
+  width: 36px;
+  min-width: 16px;
+}
+
+@media (max-width: 700px) {
+  .composer-selectors > .composer-actions-right .session-status {
+    gap: var(--oc2-space-1);
+  }
+}
+
 @media (max-width: 520px) {
   .composer-selectors > .composer-actions-right {
-    margin-left: 0;
     width: 100%;
-    justify-content: space-between;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .composer-selectors > .composer-actions-right .session-status {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 800px) {
+  .composer-selectors > .composer-actions-right .session-status {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .composer-selectors > .composer-actions-right .session-cache {
+    order: 1;
+  }
+
+  .composer-selectors > .composer-actions-right .session-context {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .composer-selectors > .composer-actions-right .session-context .meter {
+    flex: 0 0 5px;
+    width: 44px;
+  }
+}
+
+@media (max-width: 400px) {
+  .composer-chip-reasoning .chip-label {
+    max-width: 64px;
+  }
+
+  .composer-selectors > .composer-actions-right .session-context .meter {
+    flex: 0 0 5px;
+    width: 28px;
   }
 }
 

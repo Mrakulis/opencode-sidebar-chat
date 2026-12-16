@@ -166,7 +166,7 @@ export function ShellDrawer({
   // and rebuilt on each tick, which is what stalled the output updates.
   const anyLive = anyRunning(rows);
   useEffect(() => {
-    if (!anyLive && !expanded) return;
+    if (!anyLive) return;
     const timer = setInterval(() => {
       void (async () => {
         setNow(Date.now());

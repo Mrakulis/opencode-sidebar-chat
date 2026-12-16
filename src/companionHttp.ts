@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { BINARY_SNIFF_BYTES } from "./fsPlan";
 
 /**
@@ -90,7 +89,7 @@ export function readRawBody(
       size += chunk.length;
       if (size > limit) {
         fail(new BodyTooLargeError());
-        req.destroy();
+        req.resume();
         return;
       }
       chunks.push(chunk);
@@ -244,9 +243,21 @@ export async function statOrUndefined(target: string): Promise<fs.Stats | undefi
 
 /**
  * Wait for a response buffer to drain, or for the client to go away. Racing the
- * close event matters: a phone that disappears mid-write would otherwise leave
- * the stream awaiting a drain that never comes.
+ * close event and a timeout matters: a phone that disappears mid-write, or
+ * stops reading while keeping the socket open, would otherwise leave the
+ * stream awaiting a drain that never comes and never reach its idle cap.
  */
-export async function waitForDrain(res: http.ServerResponse): Promise<void> {
-  await Promise.race([once(res, "drain"), once(res, "close")]).catch(() => undefined);
+export async function waitForDrain(res: http.ServerResponse, timeoutMs = 30_000): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      res.off("drain", done);
+      res.off("close", done);
+      resolve();
+    };
+    timer = setTimeout(done, timeoutMs);
+    res.once("drain", done);
+    res.once("close", done);
+  });
 }

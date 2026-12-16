@@ -159,6 +159,77 @@ describe("App session deletion", () => {
   });
 });
 
+describe("App session switching", () => {
+  it("keeps pending permissions and other sessions' forms", async () => {
+    const second = {
+      ...SESSION,
+      id: "ses_2",
+      title: "Second session",
+      time: { created: 1, updated: 1 },
+    };
+    const first = { ...SESSION, time: { created: 1, updated: 2 } };
+    const stub = stubRpc((method, params) => {
+      switch (method) {
+        case "session.list":
+          return [first, second];
+        case "messages.list":
+        case "sessions.active":
+        case "queue.list":
+          return [];
+        case "permissions.pending":
+          return {
+            data: [{ id: "perm_1", sessionID: "ses_1", action: "shell", resources: ["ls"] }],
+          };
+        case "forms.pending":
+          return [
+            {
+              id: "form_1",
+              sessionID: "ses_2",
+              title: "Which database?",
+              fields: [{ key: "db", title: "Database", type: "string", required: true }],
+            },
+          ];
+        case "vcs.info":
+        case "vcs.status":
+          return undefined;
+        default:
+          void params;
+          return undefined;
+      }
+    });
+    const mounted = render(createElement(App));
+    try {
+      await flush();
+      push({ type: "connection", state: "connected" });
+      await flush();
+      assert.match(mounted.container.innerHTML, /Allow once/, "initial permission did not render");
+
+      push({ type: "selectSession", id: "ses_2" });
+      await flush();
+      assert.match(mounted.container.innerHTML, /Which database\?/, "form for ses_2 missing");
+
+      push({ type: "selectSession", id: "ses_1" });
+      await flush();
+      assert.match(
+        mounted.container.innerHTML,
+        /Allow once/,
+        "pending permission disappeared after switching sessions",
+      );
+
+      push({ type: "selectSession", id: "ses_2" });
+      await flush();
+      assert.match(
+        mounted.container.innerHTML,
+        /Which database\?/,
+        "pending form disappeared after switching away and back",
+      );
+    } finally {
+      mounted.unmount();
+      stub.restore();
+    }
+  });
+});
+
 describe("App permission answer", () => {
   it("hides the card it just answered even while the server still lists it", async () => {
     const stub = stubRpc(baseRpc);

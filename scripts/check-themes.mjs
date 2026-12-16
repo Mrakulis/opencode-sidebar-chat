@@ -11,7 +11,7 @@ if (!rootBlock) {
   console.error("FAIL: no :root block found");
   process.exit(1);
 }
-const baseTokens = [...rootBlock[2].matchAll(/--oc2-[a-z0-9-]+\s*:/g)]
+const baseTokens = [...rootBlock[2].matchAll(/--oc2-[A-Za-z0-9-]+\s*:/g)]
   .map((m) => m[0].trim())
   // Layout, density, typography, and elevation tokens are theme-invariant:
   // defined once in :root and swapped via [data-density], never per theme.
@@ -24,7 +24,7 @@ const baseTokens = [...rootBlock[2].matchAll(/--oc2-[a-z0-9-]+\s*:/g)]
 
 function parseTokens(body) {
   return new Map(
-    [...body.matchAll(/(--oc2-[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((match) => [
+    [...body.matchAll(/(--oc2-[A-Za-z0-9-]+)\s*:\s*([^;]+);/g)].map((match) => [
       match[1],
       match[2].trim(),
     ]),
@@ -81,7 +81,9 @@ function contrastFailures(id, tokens) {
   for (const foreground of foregrounds) {
     for (const background of backgrounds) {
       const ratio = contrast(tokens.get(foreground), tokens.get(background));
-      if (ratio !== undefined && ratio < 4.5) {
+      if (ratio === undefined) {
+        failures.push(`${foreground} on ${background} (missing or invalid colour)`);
+      } else if (ratio < 4.5) {
         failures.push(`${foreground} on ${background} (${ratio.toFixed(2)}:1)`);
       }
     }
@@ -90,16 +92,22 @@ function contrastFailures(id, tokens) {
   // badges and the send button, and the fill itself must be distinguishable
   // from the page it sits on.
   const onAccent = contrast(tokens.get("--oc2-onAccent"), tokens.get("--oc2-accent"));
-  if (onAccent !== undefined && onAccent < 4.5) {
+  if (onAccent === undefined) {
+    failures.push("--oc2-onAccent on --oc2-accent (missing or invalid colour)");
+  } else if (onAccent < 4.5) {
     failures.push(`--oc2-onAccent on --oc2-accent (${onAccent.toFixed(2)}:1)`);
   }
   const onError = contrast(tokens.get("--oc2-onError"), tokens.get("--oc2-error"));
-  if (onError !== undefined && onError < 4.5) {
+  if (onError === undefined) {
+    failures.push("--oc2-onError on --oc2-error (missing or invalid colour)");
+  } else if (onError < 4.5) {
     failures.push(`--oc2-onError on --oc2-error (${onError.toFixed(2)}:1)`);
   }
   for (const background of backgrounds) {
     const ratio = contrast(tokens.get("--oc2-accent"), tokens.get(background));
-    if (ratio !== undefined && ratio < 3) {
+    if (ratio === undefined) {
+      failures.push(`--oc2-accent as graphic on ${background} (missing or invalid colour)`);
+    } else if (ratio < 3) {
       failures.push(`--oc2-accent as graphic on ${background} (${ratio.toFixed(2)}:1 < 3)`);
     }
   }

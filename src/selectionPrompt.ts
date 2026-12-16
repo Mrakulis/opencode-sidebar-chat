@@ -76,7 +76,13 @@ export function truncateSelection(text: string): { text: string; marker?: string
     note = `${SELECTION_MAX_LINES} of ${lines.length} lines`;
   }
   if (Buffer.byteLength(out, "utf8") > SELECTION_MAX_BYTES) {
-    let cut = out.slice(0, SELECTION_MAX_BYTES);
+    // Cut on UTF-8 bytes, then back off a partial multibyte sequence at the
+    // boundary, so CJK text obeys the cap and an emoji never leaves a lone
+    // surrogate behind.
+    const bytes = Buffer.from(out, "utf8");
+    let end = SELECTION_MAX_BYTES;
+    while (end > 0 && (bytes[end] ?? 0) >= 0x80 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+    let cut = bytes.subarray(0, end).toString("utf8");
     const lastBreak = cut.lastIndexOf("\n");
     if (lastBreak > 0) cut = cut.slice(0, lastBreak);
     out = cut;

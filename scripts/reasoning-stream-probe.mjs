@@ -203,7 +203,18 @@ while (Date.now() < deadline) {
   if (last.finish && rows.length > 3) break;
 }
 stop = true;
-await pump.catch(() => undefined);
+// A quiet provider can leave the pump blocked inside sub.next(); close the
+// subscription and bound the wait so the report always prints.
+const pumpSettled = await Promise.race([
+  pump.then(() => true),
+  new Promise((resolve) => setTimeout(() => resolve(false), 1500)),
+]);
+if (!pumpSettled) {
+  try {
+    await sub.return?.();
+  } catch {}
+  await Promise.race([pump.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 500))]);
+}
 
 // --- report ---------------------------------------------------------------
 console.log(`\nreasoning.started seen: ${startedSeen}`);

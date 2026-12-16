@@ -98,4 +98,18 @@ describe("truncateSelection", () => {
     assert.ok(out.endsWith("x"));
     assert.match(marker ?? "", /^\.\.\. truncated \(/);
   });
+
+  it("caps multibyte text by real UTF-8 bytes and never splits a surrogate pair", () => {
+    const cjk = truncateSelection("漢".repeat(20_000));
+    assert.ok(Buffer.byteLength(cjk.text, "utf8") <= SELECTION_MAX_BYTES);
+    assert.ok(cjk.text.length > 0);
+
+    const emoji = truncateSelection("😀".repeat(12_000));
+    assert.ok(Buffer.byteLength(emoji.text, "utf8") <= SELECTION_MAX_BYTES);
+    assert.equal(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji.text),
+      false,
+      "truncated text left a lone surrogate",
+    );
+  });
 });

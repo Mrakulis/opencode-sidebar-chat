@@ -192,12 +192,35 @@ if (!RUN_AGENT) {
     await c.session
       .prompt({ sessionID: sid, text: "Run exactly this shell command: git push --dry-run" })
       .catch((e) => console.log("prompt failed:", e.message));
-    for await (const ev of c.session.log({ sessionID: sid })) {
-      const text = JSON.stringify(ev);
-      if (/polic/i.test(text)) {
-        console.log("POLICY TEXT IN EVENT:", text.slice(0, 3000));
+    // A run that errors without an idle event must not hang the probe forever.
+    const iterator = c.session.log({ sessionID: sid })[Symbol.asyncIterator]();
+    const deadline = Date.now() + 60_000;
+    let timer;
+    try {
+      for (;;) {
+        const remaining = Math.max(1, deadline - Date.now());
+        const next = await Promise.race([
+          iterator.next(),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve({ timeout: true }), remaining);
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+        if (next?.timeout) {
+          console.log("log deadline reached; stopping");
+          break;
+        }
+        if (next.done) break;
+        const ev = next.value;
+        const text = JSON.stringify(ev);
+        if (/polic/i.test(text)) {
+          console.log("POLICY TEXT IN EVENT:", text.slice(0, 3000));
+        }
+        if (ev.type === "session.idle" || ev.type === "session.execution.failed") break;
       }
-      if (ev.type === "session.idle") break;
+    } finally {
+      if (timer) clearTimeout(timer);
+      await iterator.return?.().catch(() => undefined);
     }
     console.log("(upstream string is 'Blocked by configuration policy')");
   }

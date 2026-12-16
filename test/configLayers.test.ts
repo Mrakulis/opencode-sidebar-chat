@@ -137,6 +137,26 @@ describe("mergeConfigLayers", () => {
     assert.deepEqual(mergeConfigLayers([{ type: "directory", path: "p" }]), {});
     assert.deepEqual(mergeConfigLayers(undefined), {});
   });
+
+  it("ignores prototype-polluting keys at every depth", () => {
+    const proto = Object.prototype as unknown as Record<string, unknown>;
+    const payload = JSON.parse(
+      '[{"type":"document","info":{"__proto__":{"polluted":true},"safe":1,"nested":{"constructor":{"prototype":{"nestedPolluted":true}},"keep":true},"arr":[{"__proto__":{"arrPolluted":true}}]}}]',
+    );
+    try {
+      const merged = mergeConfigLayers(payload);
+      assert.deepEqual(merged, { safe: 1, nested: { keep: true }, arr: [{}] });
+      assert.equal(Object.getPrototypeOf(merged), Object.prototype);
+      assert.equal(Object.hasOwn(merged, "__proto__"), false);
+      assert.equal(Object.hasOwn(proto, "polluted"), false);
+      assert.equal(Object.hasOwn(proto, "nestedPolluted"), false);
+      assert.equal(Object.hasOwn(proto, "arrPolluted"), false);
+    } finally {
+      delete proto.polluted;
+      delete proto.nestedPolluted;
+      delete proto.arrPolluted;
+    }
+  });
 });
 
 describe("mcpServerEntries", () => {

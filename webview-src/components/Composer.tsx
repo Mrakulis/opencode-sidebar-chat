@@ -636,6 +636,11 @@ export function Composer(props: Props) {
         }
         return;
       }
+      if (attachments.some((a) => !a.uri)) {
+        setError("Wait for the attachment to finish uploading before sending.");
+        setTimeout(() => setError(undefined), 4000);
+        return;
+      }
       // While the agent runs, sends are still allowed — they become steers by
       // default, or queue when the "queued" chip is toggled. Blocking submits
       // here made the steer/queue chip decorative (P1: could not send while busy).
@@ -825,6 +830,7 @@ export function Composer(props: Props) {
     return ids[0];
   }, [activeModelVariants]);
   const activeReasoningLevel = props.activeModel?.variant ?? defaultVariantId ?? "Default";
+  const activeReasoningLabel = activeReasoningLevel === "default" ? "Default" : activeReasoningLevel;
   // The label must show the EFFECTIVE state: a session put into auto-accept via
   // "Allow for session" approves everything without prompting, so displaying a
   // bare "Ask first" there would be misleading.
@@ -1065,6 +1071,9 @@ export function Composer(props: Props) {
             }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
+              // Enter while an IME is composing commits the candidate; the
+              // browser reports keyCode 229 in some environments.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape" && props.inboxEdit) {
                 e.preventDefault();
                 cancelInboxEdit();
@@ -1249,10 +1258,24 @@ export function Composer(props: Props) {
               className="composer-chip composer-chip-model"
               title={`Model: ${activeModelLabel} · reasoning ${activeReasoningLevel}`}
               aria-haspopup="dialog"
-              aria-expanded={sheet !== undefined}
-              onClick={() => setSheet(sheet === undefined ? "model" : undefined)}
+              aria-expanded={sheet === "model"}
+              onClick={() => setSheet(sheet === "model" ? undefined : "model")}
             >
               <span className="chip-label">{activeModelLabel}</span>
+              <span className="chevron" aria-hidden>
+                ▾
+              </span>
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-reasoning"
+              title={`Reasoning: ${activeReasoningLabel}`}
+              aria-label={`Reasoning level: ${activeReasoningLabel}`}
+              aria-haspopup="dialog"
+              aria-expanded={sheet === "reasoning"}
+              onClick={() => setSheet(sheet === "reasoning" ? undefined : "reasoning")}
+            >
+              <span className="chip-label">{activeReasoningLabel}</span>
               <span className="chevron" aria-hidden>
                 ▾
               </span>

@@ -775,7 +775,7 @@ export class CompanionServer {
     if (!endpoint) return [];
     const headers = this.deps.endpointHeaders(endpoint);
     try {
-      const res = await fetch(new URL("/api/credential", endpoint.url), {
+      const res = await fetch(prefixedApiUrl(endpoint.url, "/api/credential"), {
         headers: { ...(headers ?? {}), accept: "application/json" },
         signal: AbortSignal.timeout(CONSOLE_SESSION_TIMEOUT_MS),
       });
@@ -1156,7 +1156,7 @@ export class CompanionServer {
           }),
         };
       }
-      const response = await fetch(new URL("/api/integration", endpoint.url), { headers });
+      const response = await fetch(prefixedApiUrl(endpoint.url, "/api/integration"), { headers });
       if (!response.ok) {
         return {
           status: 502,
@@ -1196,7 +1196,10 @@ export class CompanionServer {
     headers: Record<string, string>,
   ): Promise<VoiceModelsAnswer> {
     try {
-      const response = await fetch(new URL("/api/experimental/voice/models", baseUrl), { headers });
+      const response = await fetch(
+        prefixedApiUrl(baseUrl, "/api/experimental/voice/models"),
+        { headers },
+      );
       if (!response.ok) {
         if (response.status !== 404) {
           this.deps.log.info(
@@ -1252,7 +1255,7 @@ export class CompanionServer {
     const auth = this.deps.endpointHeaders(endpoint);
     if (auth?.authorization) headers.authorization = auth.authorization;
     try {
-      const response = await fetch(new URL(path, endpoint.url), {
+      const response = await fetch(prefixedApiUrl(endpoint.url, path), {
         method: "POST",
         headers,
         body: JSON.stringify(body),

@@ -322,7 +322,15 @@ export function planVoiceSession(input: {
     };
   }
   const wanted = input.preferred?.trim();
-  const model = wanted && voiceEngineFor(wanted) ? wanted : fallback;
+  const preferredEngine = wanted ? voiceEngineFor(wanted) : undefined;
+  const preferred = wanted
+    ? available.includes(wanted)
+      ? wanted
+      : preferredEngine
+        ? available.find((m) => voiceEngineFor(m)?.family === preferredEngine.family)
+        : undefined
+    : undefined;
+  const model = preferred ?? fallback;
   const engine = voiceEngineFor(model);
   if (!engine) {
     return {

@@ -34,20 +34,13 @@ const VARIANT_CSS: Record<string, string> = {
   a: "",
   // Always anchored at the right, with a hairline so it reads as a status zone.
   b: `@media (min-width: 541px) {
-    .composer-selectors:not(:has(.composer-delivery)) {
-      grid-template-columns: minmax(0, max-content) auto max-content;
-      justify-content: normal;
-      column-gap: normal;
-    }
-    .composer-selectors:not(:has(.composer-delivery)) > .composer-actions-right {
-      justify-self: end;
-    }
     .composer-selectors > .composer-actions-right {
+      margin-left: auto;
       padding-left: var(--oc2-space-3);
       border-left: 1px solid var(--oc2-border);
     }
   }`,
-  // Spread: the pickers and the reading distribute across the whole row.
+  // Spread: the chips and the reading distribute across the whole row.
   c: `@media (min-width: 541px) {
     .composer-selectors,
     .composer-selectors:not(:has(.composer-delivery)) {
@@ -56,23 +49,20 @@ const VARIANT_CSS: Record<string, string> = {
       justify-content: space-between;
       gap: var(--oc2-space-3);
     }
-    .composer-primary-selectors,
-    .composer-center-selectors {
+    .composer-chips {
       flex: 0 0 auto;
       overflow: visible;
     }
     .composer-selectors > .composer-actions-right {
       flex: 0 0 auto;
-      justify-self: auto;
       margin: 0;
       width: auto;
     }
   }`,
-  // Even strip: the two picker groups stop being boxes, so their four controls
-  // become flex items of the row and distribute with equal gaps.
+  // Even strip: flatten the chip wrapper so the pickers participate directly in
+  // the row and distribute with equal gaps.
   d: `@media (min-width: 541px) {
-    .composer-primary-selectors,
-    .composer-center-selectors {
+    .composer-chips {
       display: contents;
     }
     .composer-selectors,
@@ -84,7 +74,6 @@ const VARIANT_CSS: Record<string, string> = {
     }
     .composer-selectors > .composer-actions-right {
       flex: 0 0 auto;
-      justify-self: auto;
       margin: 0;
       width: auto;
     }
@@ -451,8 +440,9 @@ function Debug() {
     setLines([
       `innerWidth=${window.innerWidth}`,
       rect(".composer-selectors"),
-      rect(".composer-primary-selectors"),
-      rect(".composer-center-selectors"),
+      rect(".composer-chips"),
+      rect(".composer-chips .picker"),
+      rect(".composer-chip-model"),
       rect(".composer-actions-right"),
       rect(".composer-delivery"),
       rect(".session-context"),

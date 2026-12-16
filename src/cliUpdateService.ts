@@ -325,7 +325,7 @@ export class CliUpdateService {
     // verdict (first run after upgrading) forces the channel to be asked.
     const due =
       manual ||
-      !verdict?.latest ||
+      !verdict ||
       shouldCheckCliUpdate(this.current.checkedAt, now, CLI_UPDATE_INTERVAL_MS);
 
     // Resolve locally on EVERY run, due or not: it costs no network, and it is
@@ -411,8 +411,8 @@ export class CliUpdateService {
    * sudo prompt.
    */
   async install(): Promise<CliUpdateState> {
-    if (this.installingMissing) {
-      this.deps.log.info("CLI install ignored: an install is already running");
+    if (this.installing || this.installingMissing) {
+      this.deps.log.info("CLI install ignored: an install or update is already running");
       return this.current;
     }
     this.installingMissing = true;
@@ -514,8 +514,8 @@ export class CliUpdateService {
     // re-triggered (auto-update + a click, or a click after the webview timed
     // out on the old blocking RPC). Two concurrent global installs of the same
     // package is exactly how a global install gets corrupted.
-    if (this.installing) {
-      this.deps.log.info("CLI update ignored: an update is already running");
+    if (this.installing || this.installingMissing) {
+      this.deps.log.info("CLI update ignored: an update or install is already running");
       return this.current;
     }
     this.installing = true;

@@ -6,7 +6,7 @@ import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
 import { expectedAuthHeader, type ListenConfig } from "../src/listenConfig";
 import type { OpenTunnel, OpenTunnelState } from "../src/opentunnel";
-import { verifyPairToken } from "../src/pairing";
+import { pairToken, verifyPairToken } from "../src/pairing";
 
 /**
  * Scan-to-pair, end to end over HTTP: the redeem route answers WITHOUT the
@@ -131,6 +131,16 @@ describe("companion pairing", () => {
     running.push(server);
     const res = await req(port, "POST", "/opencode2/pair");
     assert.equal(res.status, 401);
+  });
+
+  it("rejects expired, wrong-password and tampered pairing tokens", () => {
+    const token = pairToken(PASS, 1_000_000);
+    const [exp, sig] = token.split(".");
+    assert.equal(verifyPairToken(token, PASS, 1_000_000), true);
+    assert.equal(verifyPairToken(token, PASS, Number(exp) * 1000), false, "expired at its edge");
+    assert.equal(verifyPairToken(token, "wrong-password", 1_000_000), false);
+    const last = sig?.slice(-1) === "0" ? "1" : "0";
+    assert.equal(verifyPairToken(`${exp}.${sig?.slice(0, -1)}${last}`, PASS, 1_000_000), false);
   });
 
   it("mints a short-lived, high-entropy code with dialable urls", async () => {

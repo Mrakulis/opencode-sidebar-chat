@@ -317,14 +317,15 @@ export function SubagentsDrawer({
 
   useEffect(() => {
     void refreshTail(current?.id);
-    if (!current) return;
+    if (!current || !currentActive) return;
     const id = setInterval(() => void refreshTail(current.id), 1500);
     return () => clearInterval(id);
-  }, [current?.id, refreshTail]);
+  }, [current?.id, currentActive, refreshTail]);
 
   // Poll updates should follow the live tail only while the reader is already
   // at the bottom. Scrolling up detaches the tail so old output can be read
-  // without the next 1.5s poll yanking it away.
+  // without the next 1.5s poll yanking it away. Re-attach whenever the selected
+  // subagent changes, because the scroll node may mount after the first render.
   useEffect(() => {
     const el = tailRef.current;
     if (!el) return;
@@ -339,7 +340,7 @@ export function SubagentsDrawer({
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [current?.id]);
 
   useEffect(() => {
     const el = tailRef.current;

@@ -8,6 +8,7 @@ import {
   type PtyChannelRegistry,
 } from "./ptyChannel";
 import { readRawBody, waitForDrain } from "./companionHttp";
+import { prefixedApiUrl } from "./serviceCompat";
 import type { CompanionLogger } from "./companionCore";
 
 /**
@@ -47,7 +48,7 @@ async function probePtyStatus(deps: PtyRouteDeps, ptyID: string): Promise<string
   if (!endpoint) return undefined;
   let target: URL;
   try {
-    target = new URL(`/api/pty/${encodeURIComponent(ptyID)}`, endpoint.url);
+    target = prefixedApiUrl(endpoint.url, `/api/pty/${encodeURIComponent(ptyID)}`);
   } catch {
     return undefined;
   }
@@ -199,7 +200,7 @@ export async function servePtyStream(
         cursor += chunk.length;
         // Backpressure: a phone on a slow link must not make us buffer the
         // whole scrollback in memory.
-        if (!res.write(chunk)) await waitForDrain(res);
+        if (!res.write(chunk)) await waitForDrain(res, PTY_READ_WAIT_MS);
         if (res.destroyed || res.writableEnded) {
           finish("client-gone");
           break;

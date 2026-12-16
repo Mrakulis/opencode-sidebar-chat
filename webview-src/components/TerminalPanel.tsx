@@ -94,7 +94,8 @@ export function TerminalPanel({ onClose, cwd, refreshTick = 0 }: Props) {
       const term = ensureTerm();
       if (!term) return;
       if (!ptyID) return;
-      if (activeRef.current !== ptyID) {
+      const switched = activeRef.current !== ptyID;
+      if (switched) {
         term.clear();
         setExited(undefined);
       }
@@ -104,7 +105,9 @@ export function TerminalPanel({ onClose, cwd, refreshTick = 0 }: Props) {
       if (!res?.ok) setError(res?.error ?? "could not attach to the terminal");
       else setError(undefined);
       const buffered = buffersRef.current.get(ptyID);
-      if (buffered && buffered.length > 0) term.write(decode(buffered));
+      // Replay only after clear(); clicking the active tab or refreshing the
+      // list would otherwise print the whole buffer a second time.
+      if (switched && buffered && buffered.length > 0) term.write(decode(buffered));
       fitRef.current?.fit();
     },
     [ensureTerm],

@@ -262,6 +262,8 @@ class Channel {
 
 export class PtyChannelRegistry {
   private readonly channels = new Map<string, Channel>();
+  /** In-flight attach per pty, so two callers share one upstream socket. */
+  private readonly attaching = new Map<string, Promise<{ ok: true } | { ok: false; error: string }>>();
   private reapTimer?: ReturnType<typeof setInterval>;
   private readonly now: () => number;
 
@@ -289,6 +291,18 @@ export class PtyChannelRegistry {
 
   /** Open (or reuse) the upstream socket for one pty. */
   async attach(ptyID: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const existing = this.channels.get(ptyID);
+    if (existing?.socket) return { ok: true };
+    const inFlight = this.attaching.get(ptyID);
+    if (inFlight) return inFlight;
+    const run = this.attachOnce(ptyID).finally(() => {
+      if (this.attaching.get(ptyID) === run) this.attaching.delete(ptyID);
+    });
+    this.attaching.set(ptyID, run);
+    return run;
+  }
+
+  private async attachOnce(ptyID: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const existing = this.channels.get(ptyID);
     if (existing?.socket) return { ok: true };
 

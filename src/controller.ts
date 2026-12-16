@@ -503,10 +503,18 @@ export class OpenCodeController implements vscode.Disposable {
     // Stop observing: the service we are about to stop must not be reattached
     // between the stop and the replacement.
     this.clearObserver();
+    const failures: string[] = [];
     for (const file of registrationFiles()) {
-      await Service.stop({ file }).catch((error: unknown) =>
-        this.log.debug(`stopping the service registered at ${file} failed`, error),
-      );
+      try {
+        await Service.stop({ file });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log.debug(`stopping the service registered at ${file} failed`, error);
+        failures.push(message);
+      }
+    }
+    if (failures.length > 0) {
+      return { stopped: false, detail: `could not stop the service: ${failures[0]}` };
     }
     return { stopped: true };
   }
@@ -541,13 +549,16 @@ export class OpenCodeController implements vscode.Disposable {
 
   private scheduleReconnect(generation: number): void {
     let attempt = 0;
+    const reset = (): void => {
+      attempt = 0;
+    };
     const backoff = (): void => {
       if (generation !== this.generation || this.client === undefined) return; // superseded or disposed
       const delay = Math.min(1000 * 2 ** attempt++, 15_000);
       this.log.debug(`event pump retry #${attempt} in ${delay}ms`);
       const timer = setTimeout(() => {
         this.pendingTimers.delete(timer);
-        void this.runPumpLoop(generation, backoff);
+        void this.runPumpLoop(generation, backoff, reset);
       }, delay);
       this.pendingTimers.add(timer);
     };
@@ -611,45 +622,50 @@ export class OpenCodeController implements vscode.Disposable {
     }
   }
 
-  private async runPumpLoop(generation: number, onFail: () => void): Promise<void> {
+  private async runPumpLoop(
+    generation: number,
+    onFail: () => void,
+    onLive?: () => void,
+  ): Promise<void> {
     const client = this.client;
     if (!client || generation !== this.generation) return;
     try {
       const stream = client.event.subscribe()[Symbol.asyncIterator]();
-      // Probe so a dead endpoint fails fast instead of hanging forever.
-      let probeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const probe = (await Promise.race([
-          stream.next(),
-          new Promise<never>((_, reject) => {
-            probeTimer = setTimeout(() => reject(new Error("subscribe probe timeout")), 10_000);
-            this.pendingTimers.add(probeTimer);
-          }),
-        ])) as IteratorResult<OpenCodeEvent>;
-        // The probe consumes the first event — deliver it instead of dropping.
-        if (!probe.done && probe.value) this.eventEmitter.fire(probe.value);
-      } finally {
-        if (probeTimer) {
-          clearTimeout(probeTimer);
-          this.pendingTimers.delete(probeTimer);
+        // Probe so a dead endpoint fails fast instead of hanging forever.
+        let probeTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const probe = (await Promise.race([
+            stream.next(),
+            new Promise<never>((_, reject) => {
+              probeTimer = setTimeout(() => reject(new Error("subscribe probe timeout")), 10_000);
+              this.pendingTimers.add(probeTimer);
+            }),
+          ])) as IteratorResult<OpenCodeEvent>;
+          // The probe consumes the first event — deliver it instead of dropping.
+          if (!probe.done && probe.value) this.eventEmitter.fire(probe.value);
+        } finally {
+          if (probeTimer) {
+            clearTimeout(probeTimer);
+            this.pendingTimers.delete(probeTimer);
+          }
         }
-      }
-      // The stream is live again: refetch what was missed while it was down.
-      // `startEventPump` fires a resync at DROP time, when the daemon may still
-      // be unreachable and every refetch fails; this path (the reconnect) never
-      // fired one, so events lost in the gap were never repaired and an open
-      // transcript stayed stale after any daemon restart.
-      this.resyncEmitter.fire();
-      try {
+        onLive?.();
+        // The stream is live again: refetch what was missed while it was down.
+        // `startEventPump` fires a resync at DROP time, when the daemon may still
+        // be unreachable and every refetch fails; this path (the reconnect) never
+        // fired one, so events lost in the gap were never repaired and an open
+        // transcript stayed stale after any daemon restart.
+        this.resyncEmitter.fire();
         for await (const event of { [Symbol.asyncIterator]: () => stream }) {
           if (generation !== this.generation) return;
           this.eventEmitter.fire(event);
         }
+        throw new Error("event stream ended");
       } finally {
-        // Release the daemon socket promptly on supersede/dispose.
+        // Release the daemon socket promptly on supersede/dispose or a failed probe.
         await stream.return?.().catch(() => undefined);
       }
-      throw new Error("event stream ended");
     } catch (error) {
       if (generation !== this.generation) return;
       this.log.debug("pump loop failed", error);

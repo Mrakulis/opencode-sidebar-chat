@@ -55,6 +55,10 @@ describe("parseConfigText", () => {
     assert.equal(parseConfigText("{ nope"), undefined);
     assert.equal(parseConfigText("[1]"), undefined);
   });
+
+  it("strips a UTF-8 BOM before parsing", () => {
+    assert.deepEqual(parseConfigText('\uFEFF{"a": 1}'), { a: 1 });
+  });
 });
 
 describe("settingsWritePath", () => {

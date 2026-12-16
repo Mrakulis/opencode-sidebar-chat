@@ -158,7 +158,7 @@ const TABLE: Record<string, UiAction[]> = {
 
 /** Actions the UI should run for one incoming V2 event type. */
 export function actionsForEvent(type: string): UiAction[] {
-  return TABLE[type] ?? [];
+  return Object.hasOwn(TABLE, type) ? (TABLE[type] ?? []) : [];
 }
 
 /** True when the event targets a specific session we can scope refreshes to. */

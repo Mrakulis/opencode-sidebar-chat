@@ -125,7 +125,7 @@ function normalizeDirectories(directories?: string[]): string[] {
   const seen = new Set<string>();
   for (const directory of directories ?? []) {
     if (typeof directory !== "string" || directory.trim().length === 0) continue;
-    const key = directory.toLowerCase();
+    const key = process.platform === "win32" ? directory.toLowerCase() : directory;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(directory);
@@ -373,11 +373,12 @@ export function createApi({ getClient }: ApiAdapterDeps) {
       if (opts?.archived === true) data = data.filter((s) => s.time?.archived !== undefined);
       if (root) {
         const sep = path.sep.toLowerCase();
+        const base = root.endsWith(sep) ? root : root + sep;
         data = data.filter((s) => {
           const dir = s.location?.directory
             ? path.normalize(s.location.directory).toLowerCase()
             : undefined;
-          return dir !== undefined && (dir === root || dir.startsWith(root + sep));
+          return dir !== undefined && (dir === root || dir.startsWith(base));
         });
       }
       return data;
@@ -872,7 +873,9 @@ export function createApi({ getClient }: ApiAdapterDeps) {
               const model =
                 typeof ref === "string"
                   ? ref
-                  : `${String((ref as Record<string, unknown>).providerID ?? "?")}/${String((ref as Record<string, unknown>).id ?? "?")}`;
+                  : ref && typeof ref === "object"
+                    ? `${String((ref as Record<string, unknown>).providerID ?? "?")}/${String((ref as Record<string, unknown>).id ?? "?")}`
+                    : "?";
               return {
                 model,
                 steps: finiteNum(m.steps),

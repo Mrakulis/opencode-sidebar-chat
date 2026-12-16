@@ -143,7 +143,7 @@ export function stripTrailingCommas(text: string): string {
  * on a file it is about to overwrite.
  */
 export function parseConfigText(text: string): Record<string, unknown> | undefined {
-  const trimmed = stripTrailingCommas(stripJsonComments(text)).trim();
+  const trimmed = stripTrailingCommas(stripJsonComments(text.replace(/^\uFEFF/, ""))).trim();
   if (trimmed.length === 0) return {};
   try {
     const parsed = JSON.parse(trimmed) as unknown;

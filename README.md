@@ -22,7 +22,7 @@ Approvals are the part people notice first. A card appears in the conversation, 
 
 There is one detail you only notice if you have used a sidebar chat that gets it wrong: after you send, the transcript stays on the line you were reading. A long answer can arrive underneath you without moving your place, and the Jump to latest pill is there for when you do want the tail.
 
-The rest is the work around the work. Sessions you can search, fork, archive and export, read as a flat list or grouped by project or by time. A real PTY terminal with tabs that survives the window. Worktrees, project instructions, per-session environment, MCP servers, providers and plugins in drawers. Scheduled prompts, published artifacts, `/web` search that sends real sources with the prompt, and `/btw` side questions that never enter the transcript.
+The rest is the work around the work. Sessions you can search, fork, archive and export, read as a flat list or grouped by project or by time. A real PTY terminal with tabs that survives the window. Worktrees, project instructions, per-session environment, MCP servers, providers and plugins in drawers. Automations, published artifacts, `/web` search that sends real sources with the prompt, and `/btw` side questions that never enter the transcript.
 
 Six palettes and two densities, and a conversation width you pick, so a full-screen tab fills the window instead of leaving a narrow column down the middle of it.
 
@@ -44,7 +44,7 @@ And it needs the CLI. **OpenCode: Install CLI** handles that, including a Window
 - **VS Code 1.96 or newer.**
 - **The OpenCode CLI**, installed locally as `opencode`. The extension can install it and keep it current for you.
 
-Get it from the command palette with **OpenCode: Install CLI**, or follow the [OpenCode 2 install guide](https://opencode.ai/v2/docs). Use the 2.x install: `https://opencode.ai/docs` is the older 1.x documentation and installs a different package (`opencode-ai`), which this extension cannot drive.
+Get it from the command palette with **OpenCode: Install CLI**, or follow the [OpenCode 2 install guide](https://opencode.ai/v2/docs) (`https://opencode.ai/docs` serves the same v2 install page).
 
 <details>
 <summary><strong>Keeping the CLI current</strong></summary>
@@ -141,7 +141,7 @@ The defaults are chosen to avoid your editor's keys: Quick Fix (`Ctrl+.`) and To
 The header menu is where the panels live, so nothing appears until you ask for it:
 
 - **session**: copy the transcript, fork, open the timeline, compact now, retry, undo or redo a turn, discard a staged revert, export or import
-- **review**: the inbox of queued follow-ups, working changes, review against a branch or a commit, the plan checklist, scheduled prompts, artifacts
+- **review**: the inbox of queued follow-ups, working changes, review against a branch or a commit, the plan checklist, automations, artifacts
 - **workspace**: instructions, worktrees, session environment, **terminal**, **shell**
 - **configure**: models, providers, MCP servers, saved permissions, the config file, VS Code settings
 - **appearance**: themes, reasoning display and chat width
@@ -192,7 +192,7 @@ OpenCode ships its own diagnostics for the shared background service. From a ter
 
 ```sh
 opencode service status        # is the daemon up, and on which URL
-opencode api get /api/status   # the API's own status answer, using service discovery and auth
+opencode api get /api/info     # the API's own identity/status answer, using service discovery and auth
 opencode service restart       # restart the daemon
 opencode --version             # the CLI build you are running
 ```

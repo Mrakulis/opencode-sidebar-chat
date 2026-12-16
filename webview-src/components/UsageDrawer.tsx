@@ -46,7 +46,7 @@ function aggregateModels(rows: SessionStats["models"]): SessionStats["models"] {
   for (const r of rows) {
     const cur = byKey.get(r.model);
     if (!cur) {
-      byKey.set(r.model, { ...r });
+      byKey.set(r.model, { ...r, tokens: { ...r.tokens } });
       continue;
     }
     cur.steps += r.steps;
@@ -430,7 +430,12 @@ export function UsageDrawer({ onClose, workspaceDir, activeId }: Props) {
   }, [period]);
   useEffect(() => {
     try {
-      if (period === "custom" && customRange) {
+      if (customRange === undefined) {
+        localStorage.removeItem(CUSTOM_FROM_KEY);
+        localStorage.removeItem(CUSTOM_TO_KEY);
+        return;
+      }
+      if (period === "custom") {
         if (customRange.from !== undefined)
           localStorage.setItem(CUSTOM_FROM_KEY, String(customRange.from));
         else localStorage.removeItem(CUSTOM_FROM_KEY);

@@ -128,6 +128,18 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
               const localLen = len(localTool);
               if (localTool && localLen > len(p)) {
                 changed = true;
+                const localState = (
+                  localTool as { state?: { content?: unknown[] } }
+                ).state;
+                if (localState) {
+                  return {
+                    ...p,
+                    state: {
+                      ...((p as { state?: Record<string, unknown> }).state ?? {}),
+                      content: localState.content,
+                    },
+                  };
+                }
                 return localTool;
               }
             }
@@ -139,9 +151,10 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
             content,
           } as unknown as AnyMessage;
         });
-        // Suppress system-reminder lifecycle messages (all agents) that are already
-        // conveyed by the whole-UI tint — filter at ingestion so they never reach Feed.
-        const REMINDER_RE = /<system-reminder>|You are (?:in|NO LONGER in)\b/i;
+        // Suppress genuine system-reminder lifecycle messages, never ordinary
+        // user/agent text that merely contains a phrase like "You are in ...".
+        const REMINDER_MARKER_RE = /<system-reminder>/i;
+        const REMINDER_PHRASE_RE = /You are (?:in|NO LONGER in)\b/i;
         let filtered = merged.filter((m) => {
           const t = (m as { type?: unknown }).type;
           if (t === "assistant") {
@@ -149,16 +162,20 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
             const c = (m as { content?: Array<{ text?: string }> }).content;
             if (!Array.isArray(c)) return true;
             const kept = c.filter(
-              (p) => !(typeof p?.text === "string" && REMINDER_RE.test(p.text)),
+              (p) => !(typeof p?.text === "string" && REMINDER_MARKER_RE.test(p.text)),
             );
             (m as { content?: Array<{ text?: string }> }).content = kept;
             return kept.length > 0;
           }
-          try {
-            return !REMINDER_RE.test(JSON.stringify(m));
-          } catch {
-            return true;
+          const text =
+            typeof (m as { text?: unknown }).text === "string"
+              ? (m as { text: string }).text
+              : "";
+          if (t === "system") {
+            return !(REMINDER_MARKER_RE.test(text) || REMINDER_PHRASE_RE.test(text));
           }
+          if (t === "user") return !REMINDER_MARKER_RE.test(text);
+          return true;
         });
         // Overlay sticky plan/build per user message — server has no planAtSend, so re-apply
         // client-side tag using explicit ifs only (no else coercion). Custom stays plain.

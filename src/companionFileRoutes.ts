@@ -124,6 +124,20 @@ export async function serveFsStat(
       });
       return;
     }
+    // Hashes and text traits are only useful for files fs/read can return.
+    // Larger or non-regular entries (FIFO/device) answer metadata only, so a
+    // stat can never stream a huge file or block on a pipe.
+    if (!stats.isFile() || stats.size > FS_READ_MAX_BYTES) {
+      send(200, {
+        ok: true,
+        path: target,
+        exists: true,
+        isDirectory: false,
+        size: stats.size,
+        mtimeMs: stats.mtimeMs,
+      });
+      return;
+    }
     const info = await inspectFile(target);
     send(200, {
       ok: true,
@@ -192,6 +206,10 @@ export async function serveFsRead(
     }
     if (stats.isDirectory()) {
       send(409, { ok: false, error: "is-directory" });
+      return;
+    }
+    if (!stats.isFile()) {
+      send(409, { ok: false, error: "not-regular-file" });
       return;
     }
     if (stats.size > FS_READ_MAX_BYTES) {
@@ -279,6 +297,10 @@ export async function serveFsWrite(
     const stats = await statOrUndefined(target);
     if (stats?.isDirectory()) {
       send(409, { ok: false, error: "is-directory" });
+      return;
+    }
+    if (stats && !stats.isFile()) {
+      send(409, { ok: false, error: "not-regular-file" });
       return;
     }
     if (!stats) {

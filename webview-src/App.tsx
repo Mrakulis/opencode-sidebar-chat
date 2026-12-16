@@ -772,10 +772,16 @@ export function App() {
    */
   const voiceReplyRef = useRef<Set<string>>(new Set());
 
-  /** Payload of the most recent failed send (transport/API) — Retry uses this
-   *  instead of history, because a failed first prompt leaves no user message. */
+  /** Payload of the most recent failed send (transport/API), keyed by session —
+   *  Retry uses this instead of history, because a failed first prompt leaves no
+   *  user message. */
   const lastFailedPromptRef = useRef<
-    { text: string; files?: Array<{ uri: string; name?: string }> } | undefined
+    | {
+        sessionID: string;
+        text: string;
+        files?: Array<{ uri: string; name?: string }>;
+      }
+    | undefined
   >(undefined);
 
   /** Newest assistant-step failure, keyed by its bound model — drives the
@@ -1129,11 +1135,16 @@ export function App() {
     (id: string | undefined) => {
       setActiveId(id);
       setMessages([]);
-      setPermissions([]);
       // Streamed accumulators belong to the abandoned view — drop them so
       // stale streams can never overlay the next session's transcript.
       deltaAccRef.current.clear();
-      setForms((list) => (id ? list.filter((f) => f.sessionID === id) : []));
+      // Pending permissions and forms are shared across sessions: the Dock
+      // reads the full permission list and activeForms filters forms by id.
+      // Clearing either here hides cards for sessions still waiting on us.
+      setRetryPending(false);
+      if (lastFailedPromptRef.current && lastFailedPromptRef.current.sessionID !== id) {
+        lastFailedPromptRef.current = undefined;
+      }
       setQueuedItems([]); // refetched for the new session below
       setInboxEdit(undefined);
       if (id) {
@@ -2034,6 +2045,9 @@ export function App() {
         if (effectiveDelivery) params.delivery = effectiveDelivery;
         await rpc.call("prompt.send", params);
         setRetryPending(false);
+        if (lastFailedPromptRef.current?.sessionID === sessionID) {
+          lastFailedPromptRef.current = undefined;
+        }
         // Track the last-used model (client-side; server defaults are static).
         const used = effectiveModelRef.current;
         if (used) {
@@ -2054,8 +2068,8 @@ export function App() {
         setMessages((m) => m.filter((x) => x.id !== optimistic.id));
         setBusySessions((b) => ({ ...b, [sessionID]: false }));
         // Surface a Retry affordance for transport/API failures — and keep the
-        // exact payload so Retry resends THIS prompt, not an older one.
-        lastFailedPromptRef.current = { text: text || "", files };
+        // exact payload with its session so Retry cannot resend it elsewhere.
+        lastFailedPromptRef.current = { sessionID, text: text || "", files };
         setRetryPending(true);
         throw error;
       }
@@ -2141,6 +2155,7 @@ export function App() {
     const retained = lastFailedPromptRef.current;
     if (retained) {
       lastFailedPromptRef.current = undefined;
+      if (retained.sessionID !== activeId) return;
       try {
         await sendMessage(
           retained.text,
@@ -3189,9 +3204,9 @@ export function App() {
         sendKey={cfg?.ui.sendKey ?? "enter"}
         catalogTick={ticks.slash}
         builtins={slashBuiltins}
-        onSend={(t, files, delivery) => {
+        onSend={(t, files, delivery, mentions) => {
           // Surface transport/API send failures instead of swallowing them.
-          void sendMessage(t, files, delivery).catch((e: unknown) =>
+          void sendMessage(t, files, delivery, mentions).catch((e: unknown) =>
             setNotice(`Send failed: ${errorMessage(e)}`),
           );
         }}

@@ -12,7 +12,13 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const keep = Number(process.env.OC2_KEEP_VSIX ?? 5);
+const rawKeep = process.env.OC2_KEEP_VSIX;
+const parsedKeep = rawKeep === undefined ? 5 : Number(rawKeep);
+if (!Number.isInteger(parsedKeep)) {
+  console.error(`[prune-vsix] OC2_KEEP_VSIX must be an integer, got ${JSON.stringify(rawKeep)}`);
+  process.exit(1);
+}
+const keep = Math.max(1, parsedKeep);
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** `opencode2-vscode-gui-<major>.<minor>.<patch>.vsix` -> [major, minor, patch]. */

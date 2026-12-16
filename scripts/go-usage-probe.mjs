@@ -302,7 +302,7 @@ try {
   if (body?.kind === "ok" && forcedBody?.kind === "ok") {
     check(
       "checkedAt moved (the memo was bypassed)",
-      forcedBody.checkedAt >= body.checkedAt,
+      forcedBody.checkedAt > body.checkedAt,
       `${body.checkedAt} -> ${forcedBody.checkedAt}`,
     );
   }

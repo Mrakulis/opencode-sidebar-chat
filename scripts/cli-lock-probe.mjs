@@ -60,7 +60,20 @@ async function probeCopyRelease() {
   fs.chmodSync(copy, 0o755);
 
   const child = spawn(copy, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
-  await new Promise((resolve) => child.once("spawn", resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+  } catch (error) {
+    check(
+      "copied executable starts",
+      false,
+      error instanceof Error ? error.message : String(error),
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+    process.exit(1);
+  }
 
   if (process.platform === "win32") {
     check("running copy is detected as locked", isLocked(copy) === true);

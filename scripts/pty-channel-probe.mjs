@@ -150,6 +150,7 @@ async function readStream(url, { until, abortAfterBytes, timeoutMs = TIMEOUT_MS 
   };
 }
 
+let ptyID;
 try {
   await companion.start({
     enabled: true,
@@ -181,7 +182,7 @@ try {
   );
   const createdBody = await created.json().catch(() => undefined);
   const pty = createdBody?.id ? createdBody : createdBody?.data;
-  const ptyID = pty?.id;
+  ptyID = pty?.id;
   console.log(
     `create pty -> ${created.status} ${ptyID ?? String(JSON.stringify(createdBody)).slice(0, 120)}`,
   );
@@ -267,16 +268,22 @@ try {
     `status ${after.status} closed=${after.headers?.get("x-opencode2-closed") ?? "unset"} after ${Math.round(tookMs / 1000)}s`,
   );
 
-  // 7. Tidy up: the pty belongs to the daemon, so delete it through the proxy.
-  const removed = await fetch(`${base}/api/pty/${ptyID}`, {
-    method: "DELETE",
-    headers: { authorization: companionAuth },
-  });
-  check("the companion proxies pty deletion", removed.status < 400, `status ${removed.status}`);
+  // 7. Tidy up happens in finally, so a failed step still deletes the pty.
 } catch (error) {
   console.log(`\nprobe failed: ${error?.message ?? error}`);
   failures.push("probe threw");
 } finally {
+  if (ptyID) {
+    try {
+      const removed = await fetch(`${base}/api/pty/${ptyID}`, {
+        method: "DELETE",
+        headers: { authorization: companionAuth },
+      });
+      check("the companion proxies pty deletion", removed.status < 400, `status ${removed.status}`);
+    } catch (error) {
+      check("the companion proxies pty deletion", false, error?.message ?? String(error));
+    }
+  }
   await companion.stop().catch(() => undefined);
   rmSync(scratch, { recursive: true, force: true });
 }

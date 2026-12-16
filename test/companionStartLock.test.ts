@@ -33,6 +33,16 @@ class FakeFs implements StartLockFs {
     return this.mtimes.get(file);
   }
 
+  rename(from: string, to: string): boolean {
+    if (!this.files.has(from)) return false;
+    this.files.set(to, this.files.get(from) ?? "");
+    const mtime = this.mtimes.get(from);
+    if (mtime !== undefined) this.mtimes.set(to, mtime);
+    this.files.delete(from);
+    this.mtimes.delete(from);
+    return true;
+  }
+
   remove(file: string): void {
     this.files.delete(file);
     this.mtimes.delete(file);

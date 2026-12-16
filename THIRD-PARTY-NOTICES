@@ -15,16 +15,35 @@ Full license texts are available in the upstream packages
 - dompurify 3.4.14: Apache-2.0 OR MPL-2.0
   by Cure53 (https://cure53.de/)
 
-- @opencode/client 2.0.4: MIT
+- @opencode/client 2.1.4: MIT
   https://github.com/anomalyco/opencode
 
-- @opencode/protocol 2.0.4: MIT
+- @opencode/protocol 2.1.4: MIT
   Bundled dependency of @opencode/client.
   https://github.com/anomalyco/opencode
 
-- @opencode/schema 2.0.4: MIT
+- @opencode/schema 2.1.4: MIT
   Bundled dependency of @opencode/client.
   https://github.com/anomalyco/opencode
+
+- effect 4.0.2: MIT
+  Copyright (c) 2023 Effectful Technologies Inc
+  https://github.com/Effect-TS/effect
+
+- qrcode-generator 2.0.4: MIT
+  Copyright (c) Kazuhiko Arase
+  https://github.com/kazuhikoarase/qrcode-generator
+
+- @opentunnel/client 0.4.0: MIT
+  https://github.com/anomalyco/opentunnel
+
+- @opentunnel/protocol 0.4.0: MIT
+  Bundled dependency of @opentunnel/client.
+  https://github.com/anomalyco/opentunnel
+
+- @standard-schema/spec 1.1.0: MIT
+  Copyright (c) 2024 Colin McDonnell
+  https://github.com/standard-schema/standard-schema
 
 - scheduler 0.27.0: MIT
   Copyright (c) Meta Platforms, Inc. and affiliates.

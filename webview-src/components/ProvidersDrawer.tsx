@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { rpc } from "../lib/rpc";
 import {
@@ -108,6 +108,11 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
   const [formBusy, setFormBusy] = useState(false);
   /** Provider id whose settings editor is open, with the drafts and models. */
   const [settingsFor, setSettingsFor] = useState<string | undefined>(undefined);
+  /** Monotonic request id: a slow answer for an older provider is ignored. */
+  const settingsRequestRef = useRef(0);
+  /** One automatic retry for a transient settings load failure, per provider. */
+  const settingsRetryForRef = useRef<string | undefined>(undefined);
+  const settingsRetryCountRef = useRef(0);
   /**
    * Provider whose settings/models actually loaded. `settingsFor` is the
    * request; this is the answer, so a pushed models view can never render the
@@ -366,7 +371,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
           "integration.oauthConnect",
           { integrationID: it.id },
         );
-        if (attempt.url) window.open(attempt.url, "_blank");
+        if (attempt.url) await rpc.call("url.open", { url: attempt.url });
         if (attempt.attemptID) {
           setWaiting(it.id);
           const outcome = await watchOAuthAttempt(it.id, attempt.attemptID);
@@ -476,6 +481,11 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
    * become select values (`""` leaves them alone, `"clear"` removes the key).
    */
   const openSettings = async (providerID: string): Promise<void> => {
+    const seq = ++settingsRequestRef.current;
+    if (settingsRetryForRef.current !== providerID) {
+      settingsRetryForRef.current = providerID;
+      settingsRetryCountRef.current = 0;
+    }
     // Always load, never toggle: routes drive this now, and a toggle here would
     // make a retry after a failure impossible. Clear first so nothing from a
     // previously opened provider can be shown (or saved) under this one.
@@ -497,6 +507,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
           enabled: boolean;
         }>;
       }>("providers.settings", { providerID });
+      if (seq !== settingsRequestRef.current) return;
       const s = res.settings ?? {};
       const draft: Record<string, string> = {};
       for (const key of ["timeout", "headerTimeout", "chunkTimeout"]) {
@@ -540,8 +551,15 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
       }
       setModelDrafts(drafts);
       setSettingsOwner(providerID);
+      settingsRetryCountRef.current = 0;
     } catch (e) {
+      if (seq !== settingsRequestRef.current) return;
+      setSettingsOwner(undefined);
       setError(e instanceof Error ? e.message : String(e));
+      if (settingsRetryCountRef.current < 1) {
+        settingsRetryCountRef.current += 1;
+        setSettingsFor(undefined);
+      }
     }
   };
 
@@ -706,7 +724,8 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
                 onChange={(e) =>
                   setFormAnswers((a) => ({
                     ...a,
-                    [f.key]: numeric ? Number(e.target.value) : e.target.value,
+                    [f.key]:
+                      numeric && e.target.value !== "" ? Number(e.target.value) : e.target.value,
                   }))
                 }
               />

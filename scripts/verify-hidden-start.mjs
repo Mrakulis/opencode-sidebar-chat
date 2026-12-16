@@ -12,18 +12,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Resolve the CLI the way src/cli.ts does: opencode first, opencode2 second.
 async function resolveCli() {
+  const whereCommand = process.platform === "win32" ? "where.exe" : "which";
   const where = (name) =>
     new Promise((res) =>
-      execFile("where.exe", [name], { windowsHide: true }, (err, out) =>
-        res(
-          err
-            ? []
-            : out
-                .toString()
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean),
-        ),
+      execFile(
+        whereCommand,
+        process.platform === "win32" ? [name] : ["-a", name],
+        { windowsHide: true },
+        (err, out) =>
+          res(
+            err
+              ? []
+              : out
+                  .toString()
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter(Boolean),
+          ),
       ),
     );
   for (const name of ["opencode", "opencode2"]) {

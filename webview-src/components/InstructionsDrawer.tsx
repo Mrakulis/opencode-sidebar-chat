@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "../lib/rpc";
 import { Drawer } from "./Drawer";
 import { SkeletonRows } from "./Loading";
@@ -28,6 +28,14 @@ export function InstructionsDrawer({
   const [error, setError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [dirtyKeys, setDirtyKeys] = useState<Set<string>>(new Set());
+  const dirtyKeysRef = useRef<Set<string>>(new Set());
+  const updateDirty = useCallback((updater: (previous: Set<string>) => Set<string>) => {
+    setDirtyKeys((previous) => {
+      const next = updater(previous);
+      dirtyKeysRef.current = next;
+      return next;
+    });
+  }, []);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
@@ -43,19 +51,25 @@ export function InstructionsDrawer({
         }))
         .filter((r) => r.key.length > 0);
       setEntries(list);
-      setDrafts(
-        Object.fromEntries(
-          list.map((e) => [e.key, typeof e.value === "string" ? e.value : JSON.stringify(e.value)]),
-        ),
+      const serverDrafts = Object.fromEntries(
+        list.map((e) => [e.key, typeof e.value === "string" ? e.value : JSON.stringify(e.value)]),
       );
-      setDirtyKeys(new Set());
+      setDrafts((previous) => {
+        const next: Record<string, string> = { ...serverDrafts };
+        for (const key of dirtyKeysRef.current) {
+          const kept = previous[key];
+          if (kept !== undefined) next[key] = kept;
+        }
+        return next;
+      });
+      updateDirty((previous) => new Set([...previous].filter((key) => key in serverDrafts)));
       setError(undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, updateDirty]);
 
   useEffect(() => {
     void load();
@@ -78,7 +92,7 @@ export function InstructionsDrawer({
     setError(undefined);
     try {
       await rpc.call("instructions.put", { sessionID: sessionId, key, value });
-      setDirtyKeys((previous) => {
+      updateDirty((previous) => {
         const next = new Set(previous);
         next.delete(key);
         return next;
@@ -136,7 +150,7 @@ export function InstructionsDrawer({
             autoFocus={focusKey === e.key}
             onChange={(ev) => {
               setDrafts((d) => ({ ...d, [e.key]: ev.target.value }));
-              setDirtyKeys((previous) => new Set(previous).add(e.key));
+              updateDirty((previous) => new Set(previous).add(e.key));
             }}
             onBlur={() => {
               if (dirtyKeys.has(e.key)) void save(e.key);
@@ -159,7 +173,7 @@ export function InstructionsDrawer({
             const key = newKey.trim();
             if (!key) return;
             setDrafts((d) => ({ ...d, [key]: "" }));
-            setDirtyKeys((previous) => new Set(previous).add(key));
+            updateDirty((previous) => new Set(previous).add(key));
             setEntries((list) => [...list.filter((x) => x.key !== key), { key, value: "" }]);
             // Persist the entry immediately. Passing the raw value avoids
             // losing the new empty rule while React state updates.

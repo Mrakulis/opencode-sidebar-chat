@@ -168,6 +168,38 @@ describe("PtyChannelRegistry", () => {
     assert.equal(sockets.length, 1);
   });
 
+  it("shares one in-flight attach between concurrent callers", async () => {
+    const sockets: FakeSocket[] = [];
+    let resolveEndpoint: (value: { url: string } | undefined) => void = () => undefined;
+    const endpointPromise = new Promise<{ url: string } | undefined>((resolve) => {
+      resolveEndpoint = resolve;
+    });
+    const registry = new PtyChannelRegistry({
+      openSocket: () => {
+        const socket: FakeSocket = {
+          sent: [],
+          closed: false,
+          send() {},
+          close() {},
+        };
+        sockets.push(socket);
+        return socket;
+      },
+      endpoint: () => endpointPromise,
+      bufferBytes: PTY_BUFFER_BYTES,
+      idleMs: 1_000,
+      reapIntervalMs: 0,
+    });
+    const first = registry.attach("pty_1");
+    const second = registry.attach("pty_1");
+    resolveEndpoint({ url: "http://127.0.0.1:4096" });
+    const socket = await waitForSocket(sockets, 0);
+    socket.onopen?.();
+    const results = await Promise.all([first, second]);
+    assert.deepEqual(results, [{ ok: true }, { ok: true }]);
+    assert.equal(sockets.length, 1);
+  });
+
   it("serves output from the retained tail and from a cursor", async () => {
     const { registry, sockets } = makeRegistry({ endpoint });
     const { socket } = await attachAndOpen(registry, sockets);

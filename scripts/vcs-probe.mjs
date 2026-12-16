@@ -18,12 +18,9 @@ const c = OpenCode.make({
   headers: Service.headers(endpoint),
 });
 
-// Canonical form: lowercase win32 drive + forward slashes (matches
+// Canonical form: uppercase win32 drive, normalized separators (matches
 // canonicalizeDirectory in src/directory.ts).
-const dir = process
-  .cwd()
-  .replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ":")
-  .replace(/\\/g, "/");
+const dir = process.cwd().replace(/^([a-z]):/, (_, d) => d.toUpperCase() + ":");
 console.log("directory:", dir);
 const loc = { location: { directory: dir } };
 

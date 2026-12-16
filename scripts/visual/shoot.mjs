@@ -76,4 +76,5 @@ for (const width of widths) {
     console.log(`wrote ${path.relative(repo, out)}`);
   }
 }
+fs.rmSync(profile, { recursive: true, force: true });
 

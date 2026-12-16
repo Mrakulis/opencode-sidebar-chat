@@ -206,7 +206,7 @@
         <h2>Transcript</h2>
         <button id="copy" type="button">Copy transcript</button>
       </div>
-      <p class="copystate" id="copyState"></p>
+      <p class="copystate" id="copyState" role="status"></p>
       <div class="t-body" id="transcriptBody">
         <p class="empty" id="emptyNote">Nothing said yet.</p>
         <div id="lines"></div>
@@ -280,7 +280,11 @@
     session: null,
     segments: [],
     partial: "",
-    endReported: false
+    endReported: false,
+    // The token is single use; once a session request got an answer, the same
+    // link cannot open another call.
+    tokenSpent: false,
+    reportExpired: false
   };
 
   var canCapture = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -378,6 +382,9 @@
     } catch (err) {
       throw networkError();
     }
+    // Once the companion answered, the token has been spent (or refused as
+    // spent/expired): the same link cannot open another session.
+    state.tokenSpent = true;
     var payload = await readPayload(response);
     if (!response.ok) throw apiError(response.status, payload);
     var transport = payload && payload.data ? payload.data.transport : null;
@@ -385,12 +392,24 @@
     return transport;
   }
 
+  // A report refused because the link expired must be visible once, not dropped.
+  function reportFailure(response) {
+    if (!response || (response.status !== 401 && response.status !== 409)) return;
+    if (state.reportExpired) return;
+    state.reportExpired = true;
+    showError("This voice link expired, so requests are no longer being sent. Reopen the link from the extension.", "");
+  }
+
   // Endpoint 2: one request per FINAL user segment, fire and forget.
   function reportSegment(role, text) {
-    if (!state.report || !token || !text) return;
+    if (!state.report || state.reportExpired || !token || !text) return;
     try {
       var pending = apiPost("/transcript", { role: role, text: text }, true);
-      if (pending && pending.catch) pending.catch(function () {});
+      if (pending && pending.then) {
+        pending.then(reportFailure).catch(function () {});
+      } else if (pending && pending.catch) {
+        pending.catch(function () {});
+      }
     } catch (err) {
       // The extension may not be listening; a lost report is not a call failure.
     }
@@ -419,12 +438,16 @@
     return lines.slice(-6);
   }
 
-  function reportDelegation(instruction) {
-    if (!state.report || !token || !instruction) return;
-    var body = { instruction: instruction, transcript: callLog() };
+  function reportDelegation(instruction, transcript) {
+    if (!state.report || state.reportExpired || !token || !instruction) return;
+    var body = { instruction: instruction, transcript: transcript || callLog() };
     try {
       var pending = apiPost("/delegate", body, true);
-      if (pending && pending.catch) pending.catch(function () {});
+      if (pending && pending.then) {
+        pending.then(reportFailure).catch(function () {});
+      } else if (pending && pending.catch) {
+        pending.catch(function () {});
+      }
     } catch (err) {
       // Ignored on purpose: the call keeps running, and the transcript still
       // shows what was said if the page has to fall back to it.
@@ -506,7 +529,7 @@
     updateNote();
   }
 
-  function ready() { return !!token && canCapture; }
+  function ready() { return !!token && canCapture && !state.tokenSpent; }
 
   function updateToggle() {
     var busy = state.phase === "mic" || state.phase === "connecting";
@@ -516,6 +539,7 @@
     if (running) toggleEl.textContent = "End session";
     else if (state.phase === "mic") toggleEl.textContent = "Requesting microphone";
     else if (state.phase === "connecting") toggleEl.textContent = "Connecting";
+    else if (state.tokenSpent) toggleEl.textContent = "Reopen link from the extension";
     else toggleEl.textContent = "Start voice session";
   }
 
@@ -525,6 +549,7 @@
     if (state.phase === "connected") return state.delegate
       ? "Speak normally. Each finished request goes to the agent as a Voice message; press End session to hang up."
       : "Speak normally. The transcript is staged in the composer for you to edit; press End session to hang up.";
+    if (state.tokenSpent) return "This voice link has already been used for a session. Reopen the link from the extension to start another call.";
     if (state.phase === "error") return "Resolve the problem shown above, then start the session again.";
     if (state.phase === "ended") return "The call ended. Start a new session when you are ready.";
     if (!token) return "This page was opened without a voice link, so the start button stays disabled. Reopen the page from the extension.";
@@ -565,6 +590,9 @@
   function addSegment(role, text) {
     var clean = typeof text === "string" ? text.trim() : "";
     if (!clean) return;
+    // Build the reference log before adding this request, otherwise the
+    // delegation carries the request both as instruction and as its last line.
+    var priorLog = state.delegate && role === "user" ? callLog() : undefined;
     state.segments.push({ role: role, text: clean });
     renderTranscript();
     if (!state.report) return;
@@ -572,7 +600,7 @@
       // The agent's half is spoken by the model on this call, so it is shown in
       // the page's transcript and otherwise ignored: staging it as a draft would
       // fill the composer with words nobody asked to send.
-      if (role === "user") reportDelegation(clean);
+      if (role === "user") reportDelegation(clean, priorLog);
       return;
     }
     reportSegment(role, clean);
@@ -929,6 +957,9 @@
     session.dc = dc;
     dc.onmessage = function (event) {
       handleProviderMessage(session, event.data);
+    };
+    dc.onclose = function () {
+      if (isLive(session)) onTransportFailure(session, "The voice connection closed.");
     };
 
     pc.addEventListener("track", function (event) {

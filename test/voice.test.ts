@@ -141,6 +141,16 @@ test("plan prefers the first eligible model, and honours an explicit choice", ()
     }),
     { kind: "ok", model: "gpt-realtime-2.1" },
   );
+  // A known family that the catalog does not offer must also fall back.
+  assert.deepEqual(
+    planVoiceSession({
+      enabled: true,
+      preferred: "gpt-live",
+      models: ["grok-voice-3"],
+      credentialedProviders: ["openai", "xai"],
+    }),
+    { kind: "ok", model: "grok-voice-3" },
+  );
 });
 
 test("only a key type connection (or an env var) counts as a usable provider key", () => {
@@ -445,6 +455,30 @@ test("a second open() while watching is refused", async () => {
   await h.service.open();
   const second = await h.service.open();
   assert.equal(second.kind, "unavailable");
+  h.service.stop();
+});
+
+test("two simultaneous open() calls mint and open only once", async () => {
+  let opened = 0;
+  let minted = 0;
+  const h = harness({
+    mintToken: async () => {
+      minted += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { token: `tok-${minted}`, ttlMs: VOICE_TOKEN_TTL_MS };
+    },
+    open: async () => {
+      opened += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+  });
+  const first = h.service.open();
+  const second = h.service.open();
+  const results = await Promise.all([first, second]);
+  assert.equal(results.filter((r) => r.kind === "ok").length, 1);
+  assert.equal(results.filter((r) => r.kind === "unavailable").length, 1);
+  assert.equal(opened, 1);
+  assert.equal(minted, 1);
   h.service.stop();
 });
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
   normalizeHash,
@@ -132,6 +133,14 @@ describe("planFsDelete", () => {
     assert.equal(planFsDelete({ path: "/tmp/a", confirm: true }).recursive, false);
     assert.equal(planFsDelete({ path: "/tmp/a", confirm: true, recursive: 1 }).recursive, false);
     assert.equal(planFsDelete({ path: "/tmp/a", confirm: true, recursive: true }).recursive, true);
+  });
+
+  it("refuses to delete a filesystem root", () => {
+    const root = path.parse(process.cwd()).root;
+    const plan = planFsDelete({ path: root, confirm: true, recursive: true });
+    assert.equal(plan.ok, false);
+    assert.equal(plan.recursive, false);
+    assert.match(plan.error ?? "", /filesystem root/);
   });
 });
 

@@ -124,6 +124,19 @@ export function createRpcDispatcher(
    */
   let lastSelection = "";
   const getSelectedText = (): string | undefined => copyableSelection(lastSelection);
+  /** Serialize config read-merge-write saves so two callers cannot drop one change. */
+  let configWriteChain: Promise<void> = Promise.resolve();
+  let tempFileSeq = 0;
+  const queueConfigWrite = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = configWriteChain.then(task, task);
+    configWriteChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  const configTempPath = (writePath: string): string =>
+    `${writePath}.tmp-${process.pid}-${Date.now().toString(36)}-${++tempFileSeq}`;
   /**
    * Sessions the user explicitly marked "Allow for session" in the webview.
    * Mirrored here so background permission toasts can stay silent for requests
@@ -509,7 +522,10 @@ export function createRpcDispatcher(
       return Promise.resolve(vscode.env.clipboard.writeText(text));
     },
     "ui.selection": (p) => {
-      lastSelection = str(p, "text");
+      // An empty string is meaningful: clearing the selection must clear the
+      // host copy too, or Copy keeps writing the old text.
+      if (typeof p.text !== "string") throw new Error("rpc: missing 'text'");
+      lastSelection = p.text;
       return Promise.resolve();
     },
     "ui.activeSession": (p) => {
@@ -643,14 +659,19 @@ export function createRpcDispatcher(
     },
     "agent.switch": (p) => api.switchAgent(str(p, "sessionID"), str(p, "agent")),
     "permissions.pending": (p) => api.pendingPermissions(optStrArr(p, "directories")),
-    "permission.reply": (p) =>
-      api.replyPermission(
+    "permission.reply": (p) => {
+      const reply = p.reply;
+      if (reply !== "once" && reply !== "always" && reply !== "reject") {
+        throw new Error("rpc: 'reply' must be once, always or reject");
+      }
+      return api.replyPermission(
         str(p, "sessionID"),
         str(p, "requestID"),
-        p.reply === "always" || p.reply === "reject" ? p.reply : "once",
+        reply,
         // Optional reject feedback (V2 PermissionReply.message).
         optStr(p, "message"),
-      ),
+      );
+    },
     "files.find": (p) => {
       const dir = optStr(p, "directory");
       return api.findFiles(str(p, "query"), dir ? canonicalizeDirectory(dir) : undefined);
@@ -906,12 +927,13 @@ export function createRpcDispatcher(
      * (a `server-code`, `sqlite` or `durable-objects` provider, which is a running
      * program rather than a document) is handed to a browser instead of guessed at.
      *
-     * Both routes are read from the 2.2.7 generated client and have not been
-     * probed live, and the whole surface is behind an opt-in flag, so "no rows"
-     * is the normal answer on a default daemon.
+     * Live-probed 2026-12-16 on the 2.5.1 daemon: the plural routes answer
+     * (403 "Artifacts are disabled" with the flag off, 400 for a malformed id),
+     * while the singular paths answer 404. The whole surface is behind an
+     * opt-in flag, so "no rows" is the normal answer on a default daemon.
      */
     "artifacts.list": async (p) => {
-      const raw = await daemonCall("GET", `/api/experimental/artifact${locationQuery(p)}`);
+      const raw = await daemonCall("GET", `/api/experimental/artifacts${locationQuery(p)}`);
       if (raw === undefined) return { available: false, rows: [] };
       const rows: unknown[] = Array.isArray(raw)
         ? raw
@@ -941,7 +963,7 @@ export function createRpcDispatcher(
       const id = str(p, "artifactID");
       const raw = await daemonCall(
         "GET",
-        `/api/experimental/artifact/${encodeURIComponent(id)}${locationQuery(p)}`,
+        `/api/experimental/artifacts/${encodeURIComponent(id)}${locationQuery(p)}`,
       );
       if (raw === undefined) return { opened: false, reason: "not-available" };
       const data = ((raw as { data?: unknown }).data ?? raw) as {
@@ -965,7 +987,11 @@ export function createRpcDispatcher(
       if (!doc.html) {
         const url = typeof info.url === "string" ? info.url : undefined;
         if (url) {
-          await vscode.env.openExternal(vscode.Uri.parse(url, true));
+          const parsed = vscode.Uri.parse(url, true);
+          if (parsed.scheme !== "http" && parsed.scheme !== "https") {
+            return { opened: false, reason: "unsupported-url" };
+          }
+          await vscode.env.openExternal(parsed);
           return { opened: "external", reason: "no-html" };
         }
         return { opened: false, reason: doc.fileCount === 0 ? "no-files" : "no-html" };
@@ -1667,33 +1693,34 @@ export function createRpcDispatcher(
         if (Object.keys(patch).length > 0) models[modelID] = patch;
       }
 
-      const dir = preferredDirectory();
-      const workspace = dir ? canonicalizeDirectory(dir) : undefined;
-      const docs = await api.configDocuments().catch(() => []);
-      const picked = pickConfigPath(docs, "global", workspace, os.homedir());
-      const writePath = settingsWritePath(picked.path);
-      // Only a MISSING file is an empty base. Any other read failure (a Windows
-      // sharing violation, EPERM) must surface: merging into `{}` would replace
-      // the user's whole config with this one provider's settings.
-      const existing = await readConfigForMerge(() => fs.promises.readFile(writePath, "utf8"));
-      const parsed = existing === undefined ? {} : parseConfigText(existing);
-      if (parsed === undefined) {
-        throw new Error(
-          `the config at ${writePath} is not valid JSON; fix it before saving settings`,
-        );
-      }
-      const next = mergeProviderSettings(parsed, providerID, provider, models);
-      await fs.promises.mkdir(path.dirname(writePath), { recursive: true });
-      // Unique per call: two overlapping saves used to share one temp path.
-      const tmp = `${writePath}.tmp-${process.pid}-${Date.now().toString(36)}`;
-      await fs.promises.writeFile(tmp, serializeConfig(next), "utf8");
-      await fs.promises.rename(tmp, writePath);
-      const reloaded = await api
-        .locationReload()
-        .then(() => true)
-        .catch(() => false);
-      log.info(`provider settings saved: ${providerID} -> ${writePath} (reloaded=${reloaded})`);
-      return { path: writePath, reloaded };
+      return queueConfigWrite(async () => {
+        const dir = preferredDirectory();
+        const workspace = dir ? canonicalizeDirectory(dir) : undefined;
+        const docs = await api.configDocuments().catch(() => []);
+        const picked = pickConfigPath(docs, "global", workspace, os.homedir());
+        const writePath = settingsWritePath(picked.path);
+        // Only a MISSING file is an empty base. Any other read failure (a Windows
+        // sharing violation, EPERM) must surface: merging into `{}` would replace
+        // the user's whole config with this one provider's settings.
+        const existing = await readConfigForMerge(() => fs.promises.readFile(writePath, "utf8"));
+        const parsed = existing === undefined ? {} : parseConfigText(existing);
+        if (parsed === undefined) {
+          throw new Error(
+            `the config at ${writePath} is not valid JSON; fix it before saving settings`,
+          );
+        }
+        const next = mergeProviderSettings(parsed, providerID, provider, models);
+        await fs.promises.mkdir(path.dirname(writePath), { recursive: true });
+        const tmp = configTempPath(writePath);
+        await fs.promises.writeFile(tmp, serializeConfig(next), "utf8");
+        await fs.promises.rename(tmp, writePath);
+        const reloaded = await api
+          .locationReload()
+          .then(() => true)
+          .catch(() => false);
+        log.info(`provider settings saved: ${providerID} -> ${writePath} (reloaded=${reloaded})`);
+        return { path: writePath, reloaded };
+      });
     },
     /**
      * Top-level daemon compaction settings: the token buffer before
@@ -1746,41 +1773,43 @@ export function createRpcDispatcher(
       }
       if (Object.keys(patch).length === 0) throw new Error("rpc: nothing to save");
 
-      const dir = preferredDirectory();
-      const workspace = dir ? canonicalizeDirectory(dir) : undefined;
-      const docs = await api.configDocuments().catch(() => []);
-      const picked = pickConfigPath(docs, "global", workspace, os.homedir());
-      const writePath = settingsWritePath(picked.path);
-      const existing = await readConfigForMerge(() => fs.promises.readFile(writePath, "utf8"));
-      const parsed = existing === undefined ? {} : parseConfigText(existing);
-      if (parsed === undefined) {
-        throw new Error(
-          `the config at ${writePath} is not valid JSON; fix it before saving settings`,
-        );
-      }
-      const next = mergeTopLevelCompaction(parsed, patch);
-      await fs.promises.mkdir(path.dirname(writePath), { recursive: true });
-      const tmp = `${writePath}.tmp-${process.pid}-${Date.now().toString(36)}`;
-      await fs.promises.writeFile(tmp, serializeConfig(next), "utf8");
-      await fs.promises.rename(tmp, writePath);
-      const reloaded = await api
-        .locationReload()
-        .then(() => true)
-        .catch(() => false);
-      log.info(`compaction config saved -> ${writePath} (reloaded=${reloaded})`);
-      const saved =
-        next.compaction && typeof next.compaction === "object"
-          ? (next.compaction as Record<string, unknown>)
-          : {};
-      return {
-        path: writePath,
-        reloaded,
-        buffer:
-          typeof saved.buffer === "string" || typeof saved.buffer === "number"
-            ? saved.buffer
-            : null,
-        background: typeof saved.background === "boolean" ? saved.background : null,
-      };
+      return queueConfigWrite(async () => {
+        const dir = preferredDirectory();
+        const workspace = dir ? canonicalizeDirectory(dir) : undefined;
+        const docs = await api.configDocuments().catch(() => []);
+        const picked = pickConfigPath(docs, "global", workspace, os.homedir());
+        const writePath = settingsWritePath(picked.path);
+        const existing = await readConfigForMerge(() => fs.promises.readFile(writePath, "utf8"));
+        const parsed = existing === undefined ? {} : parseConfigText(existing);
+        if (parsed === undefined) {
+          throw new Error(
+            `the config at ${writePath} is not valid JSON; fix it before saving settings`,
+          );
+        }
+        const next = mergeTopLevelCompaction(parsed, patch);
+        await fs.promises.mkdir(path.dirname(writePath), { recursive: true });
+        const tmp = configTempPath(writePath);
+        await fs.promises.writeFile(tmp, serializeConfig(next), "utf8");
+        await fs.promises.rename(tmp, writePath);
+        const reloaded = await api
+          .locationReload()
+          .then(() => true)
+          .catch(() => false);
+        log.info(`compaction config saved -> ${writePath} (reloaded=${reloaded})`);
+        const saved =
+          next.compaction && typeof next.compaction === "object"
+            ? (next.compaction as Record<string, unknown>)
+            : {};
+        return {
+          path: writePath,
+          reloaded,
+          buffer:
+            typeof saved.buffer === "string" || typeof saved.buffer === "number"
+              ? saved.buffer
+              : null,
+          background: typeof saved.background === "boolean" ? saved.background : null,
+        };
+      });
     },
     /**
      * A `command`-type connection (2.2.3's Claude Agent): start the daemon's
@@ -1833,7 +1862,6 @@ export function createRpcDispatcher(
       // Read the server's effective mcp config and re-add it with a toggled
       // codemode flag (V2 has no partial-update endpoint; mcp.add replaces
       // the named server's runtime config). Default is true per V2 docs.
-      const name = str(p, "name");
       const cfg = await api.configGet();
       const servers =
         ((cfg.mcp as { servers?: Record<string, unknown> } | undefined)?.servers as
@@ -1847,6 +1875,7 @@ export function createRpcDispatcher(
         }
         return out;
       }
+      const name = str(p, "name");
       const existing = servers[name];
       if (typeof existing !== "object" || existing === null) {
         throw new Error(`Unknown MCP server: ${name}`);
@@ -1861,12 +1890,10 @@ export function createRpcDispatcher(
       // Use the actually-resolved binary (opencode for the released CLI, the
       // pre-GA opencode2 binary for older installs) instead of a fixed name.
       const resolved = resolveCli ? await resolveCli() : undefined;
-      const bin = resolved
-        ? (resolved.program
-            .split(/[\\/]/)
-            .pop()
-            ?.replace(/\.exe$/i, "") ?? "opencode")
-        : "opencode";
+      // `display` is the human-friendly command the CLI resolver built for a
+      // terminal (a shim path, or a node+script invocation); `program` on
+      // Windows can be cmd.exe or node and has no auth subcommand.
+      const bin = resolved ? `"${resolved.display.replace(/"/g, '\\"')}"` : "opencode";
       const name = optStr(p, "name");
       // Never interpolate the webview-supplied provider name into shell text:
       // it can carry spaces/quotes/metacharacters (`a; rm -rf ~`). Validate

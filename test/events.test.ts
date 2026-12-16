@@ -42,6 +42,11 @@ describe("actionsForEvent", () => {
     assert.deepEqual(actionsForEvent("installation.update.available"), []);
     assert.deepEqual(actionsForEvent("unknown.event"), []);
   });
+  it("treats prototype keys as unknown event types", () => {
+    assert.deepEqual(actionsForEvent("constructor"), []);
+    assert.deepEqual(actionsForEvent("__proto__"), []);
+    assert.deepEqual(actionsForEvent("toString"), []);
+  });
   it("routes retry/status events", () => {
     assert.ok(actionsForEvent("session.retry.scheduled").includes("messages"));
     assert.ok(actionsForEvent("session.status").includes("sessions"));

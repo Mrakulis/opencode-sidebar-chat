@@ -107,12 +107,13 @@ const spawnArgs = ["serve", "--hostname", "127.0.0.1", "--port", String(PORT)];
 async function assertPortFree() {
   try {
     const res = await fetch(`${BASE}/api/info`, { headers: { authorization: AUTH } });
-    if (res.ok) {
-      const info = await res.json().catch(() => undefined);
-      throw new Error(
-        `port ${PORT} is already serving ${info?.version ?? "something"}; set OC2_PROBE_PORT to a free port`,
-      );
-    }
+    // ANY HTTP answer means something is listening: a daemon with a different
+    // password answers 401 and an unrelated local server answers 404, but the
+    // new daemon still cannot bind the port.
+    const info = await res.json().catch(() => undefined);
+    throw new Error(
+      `port ${PORT} is already serving HTTP ${res.status} (${info?.version ?? "other process"}); set OC2_PROBE_PORT to a free port`,
+    );
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(`port ${PORT}`)) throw error;
     /* nothing listening, which is what we want */

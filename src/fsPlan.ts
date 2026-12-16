@@ -146,6 +146,10 @@ export function planFsDelete(raw: unknown): FsDeletePlan {
   if (body.confirm !== true) {
     return { ok: false, recursive: false, error: "confirmation-required" };
   }
+  // A recursive delete of a drive/filesystem root would wipe the whole volume.
+  if (target.path === path.parse(target.path).root) {
+    return { ok: false, recursive: false, error: "cannot delete a filesystem root" };
+  }
   return { ok: true, path: target.path, recursive: body.recursive === true };
 }
 

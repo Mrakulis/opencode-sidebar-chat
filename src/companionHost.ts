@@ -415,8 +415,36 @@ export class CompanionHostSupervisor implements vscode.Disposable {
     const probe = await probeCompanionHealthDetailed(cfg);
     const serving = probe.status !== undefined || (await isCompanionServing(cfg));
     if (!serving) {
+      // A host waiting for a missing mesh/VPN bind address does not answer HTTP
+      // yet, but the runtime file names its live pid for this port. It still
+      // owns the setting, so stop it with the same marker/signal rules.
+      const waitingPid = this.recordedHostPid(cfg);
+      if (!waitingPid) {
+        this.clearStopMarker();
+        return { stopped: true, detail: "nothing was listening" };
+      }
+      this.writeStopMarker();
+      this.log.info(
+        `companion host: asked waiting host pid ${waitingPid} to stop (stop marker)`,
+      );
+      for (let attempt = 0; attempt < 24; attempt += 1) {
+        await sleep(250);
+        if (!isProcessAlive(waitingPid)) return { stopped: true, detail: "stop marker" };
+      }
+      try {
+        process.kill(waitingPid, "SIGTERM");
+      } catch (error) {
+        this.log.error(`companion host: could not signal waiting pid ${waitingPid}`, error);
+      }
+      for (let attempt = 0; attempt < 24; attempt += 1) {
+        await sleep(250);
+        if (!isProcessAlive(waitingPid)) return { stopped: true, detail: `pid ${waitingPid}` };
+      }
       this.clearStopMarker();
-      return { stopped: true, detail: "nothing was listening" };
+      return {
+        stopped: false,
+        detail: `pid ${waitingPid} is still waiting to bind port ${cfg.port}`,
+      };
     }
 
     // 1. The documented channel: a detached host watches for this file.
@@ -546,6 +574,13 @@ export class CompanionHostSupervisor implements vscode.Disposable {
       });
       child.once("error", (err) => {
         this.log.error("companion host spawn failed", err);
+        // A failed spawn never produces an exit event we can rely on; clear
+        // the handle so the next sync retries instead of believing it is alive.
+        if (this.child === child) {
+          this.child = undefined;
+          this.spawnedPid = undefined;
+          this.spawnedConfig = undefined;
+        }
       });
       child.unref();
       this.child = child;

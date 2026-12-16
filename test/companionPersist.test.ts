@@ -98,6 +98,28 @@ test("persistDisabled inserts the key when it is absent entirely", () => {
   }
 });
 
+test("persistDisabled returns false and logs when the write fails", () => {
+  const file = write(`{\n  "opencode2.server.listenEnabled": true\n}`);
+  const errors: string[] = [];
+  const failingFs = {
+    ...nodeFs,
+    writeFileSync: (): void => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    },
+  };
+  try {
+    const ok = persistDisabled(
+      file,
+      { ...silent, error: (message: string) => errors.push(message) },
+      failingFs,
+    );
+    assert.equal(ok, false);
+    assert.ok(errors.length > 0);
+  } finally {
+    cleanup(file);
+  }
+});
+
 test("persistDisabled creates a settings file when none exists", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-persist-"));
   const file = path.join(dir, "nested", "settings.json");

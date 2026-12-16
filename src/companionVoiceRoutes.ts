@@ -190,6 +190,13 @@ export async function serveVoiceRoute(
       });
       return;
     }
+    // Spend the token synchronously, before any await: two concurrent POSTs
+    // must not both pass the check and start two provider sessions.
+    markVoiceTokenUsed(deps.state.used, token, Date.now());
+    // The session config the extension attached at mint time, if any. Dropped
+    // here: one token, one session, one config.
+    const session = deps.state.sessions.get(token);
+    deps.state.sessions.delete(token);
     let body: unknown;
     try {
       body = await readJsonBody(req);
@@ -205,11 +212,6 @@ export async function serveVoiceRoute(
       send(400, { _tag: "InvalidRequestError", message: "Unsupported voice model or transport." });
       return;
     }
-    markVoiceTokenUsed(deps.state.used, token, Date.now());
-    // The session config the extension attached at mint time, if any. Dropped
-    // here: one token, one session, one config.
-    const session = deps.state.sessions.get(token);
-    deps.state.sessions.delete(token);
     const answer = await deps.forward(
       VOICE_DAEMON_SESSION_PATH,
       session ? { ...request, session } : request,

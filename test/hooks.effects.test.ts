@@ -222,6 +222,22 @@ describe("useMessageRefresh", () => {
     );
   });
 
+  it("keeps user text that merely looks like a reminder", async () => {
+    const stub = stubRpc(() => [
+      { type: "user", id: "u1", text: "You are in the wrong folder, check /src", time: { created: 1 } },
+    ]);
+    const { deps, captured } = makeMessageDeps();
+    const { result } = renderHook(() => useMessageRefresh(deps));
+    await act(async () => {
+      await result.current("s1");
+    });
+    stub.restore();
+    assert.deepEqual(
+      captured()?.map((m) => (m as { id?: string }).id),
+      ["u1"],
+    );
+  });
+
   it("stamps the sticky plan/build tag onto user messages", async () => {
     const stub = stubRpc(() => [{ type: "user", id: "u1", text: "hi", time: { created: 1 } }]);
     const { deps, captured } = makeMessageDeps();

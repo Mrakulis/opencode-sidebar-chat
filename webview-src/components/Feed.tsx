@@ -519,6 +519,10 @@ export function Feed({
     // would swallow PageUp/ArrowUp presses that land just after a content
     // change, which is most of a streaming turn.
     const onKeyDown = (event: KeyboardEvent): void => {
+      // ArrowUp/Home/PageUp inside a text field move the caret, not the feed.
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']"))
+        return;
       if (
         event.key === "PageUp" ||
         event.key === "ArrowUp" ||
@@ -1344,29 +1348,14 @@ function MessageGroup({
     // Model/agent switches are reflected in the header/StatusStrip — no chat noise.
     if (["model-switched", "model-selected", "agent-switched", "agent-selected"].includes(type))
       return null;
-    // Agent/plan lifecycle reminders are already conveyed by the whole-UI tint
-    // ([data-plan] / agent chip) — suppress all chat duplicates regardless of agent.
-    {
+    // Only genuine system reminder rows are suppressed; ordinary transcript text
+    // that happens to contain the phrase is user/agent content and stays.
+    if (type === "system") {
       const raw =
         typeof (message as unknown as { text?: unknown }).text === "string"
           ? (message as unknown as { text: string }).text
-          : typeof (message as unknown as { content?: unknown }).content === "string"
-            ? (message as unknown as { content: string }).content
-            : "";
-      const reminderRe = /<system-reminder>|You are (?:in|NO LONGER in)\b/i;
-      if (raw && reminderRe.test(raw)) return null;
-      if (reminderRe.test(type)) return null;
-      // Also check content parts array for that phrase
-      const parts = (message as unknown as { content?: Array<{ text?: string }> }).content;
-      if (Array.isArray(parts)) {
-        for (const p of parts) {
-          if (typeof p?.text === "string" && reminderRe.test(p.text)) return null;
-        }
-      }
-      // Catch JSON-stringified message containing the tag
-      try {
-        if (reminderRe.test(JSON.stringify(message))) return null;
-      } catch {}
+          : "";
+      if (raw && /<system-reminder>|You are (?:in|NO LONGER in)\b/i.test(raw)) return null;
     }
     return (
       <article className="msg meta" title={type}>
@@ -1380,7 +1369,7 @@ function MessageGroup({
       (p) =>
         !(
           typeof (p as { text?: unknown }).text === "string" &&
-          /<system-reminder>|You are (?:in|NO LONGER in)\b/i.test((p as { text: string }).text)
+          /<system-reminder>/i.test((p as { text: string }).text)
         ),
     ) ?? [];
   const contentEntries = groupMessageParts(visibleContent);
@@ -1439,7 +1428,7 @@ function MessageGroup({
         <footer className="msg-foot">
           {message.tokens && (
             <span
-              title={`input ${message.tokens.input} · output ${message.tokens.output} · reasoning ${message.tokens.reasoning} · cache read ${message.tokens.cache.read} · cache write ${message.tokens.cache.write}`}
+              title={`input ${message.tokens.input} · output ${message.tokens.output} · reasoning ${message.tokens.reasoning} · cache read ${message.tokens.cache?.read ?? 0} · cache write ${message.tokens.cache?.write ?? 0}`}
             >
               ↑{formatTokens(message.tokens.input)} ↓{formatTokens(message.tokens.output)}
               {message.tokens.reasoning > 0 ? ` ✻${formatTokens(message.tokens.reasoning)}` : ""}

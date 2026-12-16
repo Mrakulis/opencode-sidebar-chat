@@ -21,13 +21,18 @@ export { toWireForm };
  */
 export class SidebarProvider extends WebviewHost {
   private view?: vscode.WebviewView;
+  /** True only after the current webview has sent `hello`; early `post` calls drop. */
+  private ready = false;
   /**
-   * A staged prompt waiting for a webview that can receive it. `post` drops
-   * messages when no view exists yet, and a one-shot push would otherwise be
-   * lost on the first ask in a window (or while the view is still loading).
+   * Staged prompts waiting for a webview that can receive them. `post` drops
+   * messages when no view exists yet or before the script has registered its
+   * listener, and a one-shot push would otherwise be lost (or a second prompt
+   * overwrite the first while the view is still loading).
    */
-  private pendingPrefill?: Extract<InboundMessage, { type: "prefill" }>;
-  /** A drawer to open once a webview exists (same reason as `pendingPrefill`). */
+  private pendingPrefills: Array<Extract<InboundMessage, { type: "prefill" }>> = [];
+  /** A session selection to deliver once the current webview is listening. */
+  private pendingSelectSession?: string;
+  /** A drawer to open once a webview exists (same reason as `pendingPrefills`). */
   private pendingDrawer?: Extract<InboundMessage, { type: "openDrawer" }>;
   /** A panel shortcut to run once a webview exists (same reason as `pendingDrawer`). */
   private pendingAction?: Extract<
@@ -52,9 +57,26 @@ export class SidebarProvider extends WebviewHost {
   }
 
   protected override onHello(): void {
+    this.ready = true;
+    this.flushSelectSession();
     this.flushPrefill();
     this.flushDrawer();
     this.flushAction();
+  }
+
+  private stageSelectSession(id: string): void {
+    if (this.view && this.ready) {
+      this.post({ type: "selectSession", id } satisfies InboundMessage);
+      return;
+    }
+    this.pendingSelectSession = id;
+  }
+
+  private flushSelectSession(): void {
+    const pending = this.pendingSelectSession;
+    if (pending === undefined) return;
+    this.pendingSelectSession = undefined;
+    this.post({ type: "selectSession", id: pending } satisfies InboundMessage);
   }
 
   /**
@@ -67,7 +89,7 @@ export class SidebarProvider extends WebviewHost {
   runPanelAction(
     action: Extract<InboundMessage, { type: "cycleAgent" | "focusComposer" | "openSessions" }>,
   ): void {
-    if (this.view) {
+    if (this.view && this.ready) {
       this.post(action);
       return;
     }
@@ -88,7 +110,7 @@ export class SidebarProvider extends WebviewHost {
    */
   openDrawer(id: string): void {
     const message: Extract<InboundMessage, { type: "openDrawer" }> = { type: "openDrawer", id };
-    if (this.view) {
+    if (this.view && this.ready) {
       this.post(message);
       return;
     }
@@ -122,20 +144,22 @@ export class SidebarProvider extends WebviewHost {
   }
 
   private stagePrefill(message: Extract<InboundMessage, { type: "prefill" }>): void {
-    if (this.view) {
+    if (this.view && this.ready) {
       this.post(message);
       return;
     }
-    this.pendingPrefill = message;
+    this.pendingPrefills.push(message);
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    this.ready = false;
     this.setupWebview(view.webview);
 
     view.onDidDispose(
       () => {
         this.view = undefined;
+        this.ready = false;
         this.clearDisposables();
       },
       null,
@@ -177,7 +201,7 @@ export class SidebarProvider extends WebviewHost {
    */
   focusSession(sessionID?: string): void {
     void this.reveal();
-    if (sessionID) this.post({ type: "selectSession", id: sessionID });
+    if (sessionID) this.stageSelectSession(sessionID);
   }
 
   /** Create a session in the active workspace and tell the UI to select it. */
@@ -186,10 +210,7 @@ export class SidebarProvider extends WebviewHost {
       const api = createApi({ getClient: () => this.controller.getClient() });
       const directory = preferredDirectory();
       const session = await api.sessionCreate({ directory });
-      this.post({
-        type: "selectSession",
-        id: session.id,
-      } satisfies InboundMessage);
+      this.stageSelectSession(session.id);
     } catch (error) {
       void vscode.window.showErrorMessage(
         `OpenCode: could not create session: ${error instanceof Error ? error.message : String(error)}`,
@@ -198,14 +219,14 @@ export class SidebarProvider extends WebviewHost {
   }
 
   /**
-   * Deliver a held prompt now that the webview can receive it. Called from the
-   * `hello` handshake, which is the earliest point the webview's listener is
-   * guaranteed to be registered.
+   * Deliver held prompts now that the webview can receive them. Called from
+   * the `hello` handshake, which is the earliest point the webview's listener
+   * is guaranteed to be registered.
    */
   private flushPrefill(): void {
-    const pending = this.pendingPrefill;
-    if (!pending || !this.view) return;
-    this.pendingPrefill = undefined;
-    this.post(pending);
+    if (!this.view) return;
+    const pending = this.pendingPrefills;
+    this.pendingPrefills = [];
+    for (const message of pending) this.post(message);
   }
 }

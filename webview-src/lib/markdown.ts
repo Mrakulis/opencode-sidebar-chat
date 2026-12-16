@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { isFileLikeCode } from "./format";
 
 function escapeHtml(s: string): string {
   return s
@@ -28,18 +29,6 @@ function renderDiffBlock(text: string): string {
   return `<pre class="diff md-diff"><code>${htmlLines}</code></pre>`;
 }
 
-/** True when inline `code` text looks like a file path that can be opened. */
-function isFileLikeMarkdownCode(text: string): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  return (
-    /^[\w\-./\\]+:\d+/.test(t) ||
-    /^[\w\-./\\]+\.(ts|tsx|js|jsx|json|md|css|scss|html|rs|py|go|java|rb|php|yaml|yml|toml|sh|ps1|sql|vue|svelte)\b/i.test(
-      t,
-    )
-  );
-}
-
 /**
  * Wrap a rendered <pre> block with a hover copy button. The click is handled
  * by the delegated markdown handler in Feed.tsx (`.md-copy`), which reads the
@@ -49,8 +38,14 @@ export function wrapCodeBlock(inner: string): string {
   return `<div class="md-code"><button class="md-copy" type="button" title="Copy code">copy</button>${inner}</div>`;
 }
 
+/** Bounded text -> HTML memo; the feed re-renders on every streamed delta. */
+const markdownCache = new Map<string, string>();
+const MARKDOWN_CACHE_MAX = 200;
+
 /** Markdown -> sanitized HTML. Code blocks keep plain <pre><code> styling. */
 export function renderMarkdown(text: string): string {
+  const cached = markdownCache.get(text);
+  if (cached !== undefined) return cached;
   const renderer = new marked.Renderer();
   const origCode = renderer.code.bind(renderer) as (...args: unknown[]) => string;
   (renderer as unknown as { code: (...args: unknown[]) => string }).code = (
@@ -98,7 +93,7 @@ export function renderMarkdown(text: string): string {
       txt = args[0] as string;
     }
     const base = origCodespan(...args);
-    if (isFileLikeMarkdownCode(txt)) {
+    if (isFileLikeCode(txt)) {
       // inject file-link class: <code> -> <code class="file-link">
       return base.replace("<code>", '<code class="file-link">');
     }
@@ -128,8 +123,14 @@ export function renderMarkdown(text: string): string {
     breaks: true,
     renderer,
   }) as string;
-  return DOMPurify.sanitize(html, {
+  const sanitized = DOMPurify.sanitize(html, {
     FORBID_TAGS: ["style", "input", "form"],
     ADD_ATTR: ["target", "class", "type"],
   });
+  markdownCache.set(text, sanitized);
+  if (markdownCache.size > MARKDOWN_CACHE_MAX) {
+    const oldest = markdownCache.keys().next().value;
+    if (oldest !== undefined) markdownCache.delete(oldest);
+  }
+  return sanitized;
 }

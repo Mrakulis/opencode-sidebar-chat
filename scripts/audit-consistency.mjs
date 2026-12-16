@@ -59,26 +59,48 @@ console.log(`union methods: ${methods.length}`);
 const handlers = new Set([...rpc.matchAll(/"([a-z.A-Z]+)":\s*(?:\(|async)/g)].map((m) => m[1]));
 
 // rpc calls made from webview.
-// Generic type args can span lines and contain nested generics (e.g.
-// call<Array<Record<string, unknown>>>("mcp.resources")), so strip balanced
-// <...> segments by depth before matching — a flat [^>]* regex silently skips
-// those call sites and hides real drift.
-const stripGeneric = (s) => {
-  let out = "";
-  let depth = 0;
-  for (const ch of s) {
-    if (ch === "<") depth++;
-    else if (ch === ">") {
-      if (depth > 0) depth--;
-      continue;
+// Parse `rpc.call` directly instead of stripping every <...> in the file:
+// `<` is also a less-than operator, so a generic stripper swallowed real calls
+// after `if (count < limit)` and hid both dead and unknown methods. Skip an
+// optional balanced generic argument list, then read the method string.
+function rpcCallsIn(source) {
+  const out = new Set();
+  const re = /rpc\.call\s*/g;
+  let match;
+  while ((match = re.exec(source)) !== null) {
+    let i = match.index + match[0].length;
+    if (source[i] === "<") {
+      let depth = 0;
+      while (i < source.length) {
+        const ch = source[i++];
+        if (ch === "<") depth++;
+        else if (ch === ">") {
+          depth--;
+          if (depth === 0) break;
+        } else if (ch === '"' || ch === "'") {
+          const quote = ch;
+          while (i < source.length && source[i] !== quote) {
+            if (source[i] === "\\") i++;
+            i++;
+          }
+          i++;
+        }
+      }
     }
-    if (depth === 0) out += ch;
+    while (/\s/.test(source[i] ?? "")) i++;
+    if (source[i] !== "(") continue;
+    i++;
+    while (/\s/.test(source[i] ?? "")) i++;
+    const quote = source[i];
+    if (quote !== '"' && quote !== "'") continue;
+    const end = source.indexOf(quote, i + 1);
+    if (end === -1) continue;
+    const name = source.slice(i + 1, end);
+    if (/^[a-z.A-Z]+$/.test(name)) out.add(name);
   }
   return out;
-};
-const calledFromWebview = new Set(
-  [...stripGeneric(all).matchAll(/rpc\.call\(\s*"([a-z.A-Z]+)"/g)].map((m) => m[1]),
-);
+}
+const calledFromWebview = rpcCallsIn(all);
 // calls made host-side (extension.ts / sidebarProvider use api directly, skip)
 
 let problems = 0;

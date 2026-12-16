@@ -56,15 +56,17 @@
     </script>
     <script>
       // Surface runtime errors in the page so a screenshot carries the reason.
-      window.addEventListener("error", (e) => {
+      const showError = (message, error) => {
         const pre = document.createElement("pre");
         pre.id = "err";
         pre.style.cssText =
           "position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px;background:#3a1111;color:#ffb4b4;font:11px/1.4 monospace;white-space:pre-wrap;z-index:9999";
         pre.textContent =
-          "ERROR: " + (e.message || e.error) + "\n" + ((e.error && e.error.stack) || "");
+          "ERROR: " + (message || error) + "\n" + ((error && error.stack) || "");
         document.body.appendChild(pre);
-      });
+      };
+      window.addEventListener("error", (e) => showError(e.message || e.error, e.error));
+      window.addEventListener("unhandledrejection", (e) => showError("unhandled rejection", e.reason));
     </script>
     <div id="root"></div>
     <script src="../../media/webview/main.js"></script>
@@ -75,13 +77,9 @@
       const selector =
         step === "sessions"
           ? '[aria-label="Sessions"]'
-          : step === "model"
-            ? ".composer-selectors .picker-model .selector"
-            : step === "reasoning"
-              ? ".composer-selectors .composer-reasoning .selector"
-              : step === "permission"
-                ? ".composer-selectors .composer-permission .selector"
-                : '[aria-label="More actions"]';
+          : step === "themes"
+            ? '[aria-label="More actions"]'
+            : ".composer-chip-model";
       setTimeout(() => {
         const more = document.querySelector(selector);
         if (!more) {
@@ -97,6 +95,13 @@
               (b.textContent ?? "").trim().startsWith("Themes"),
             );
             if (row) row.click();
+          }
+          if (step === "reasoning" || step === "permission") {
+            const want = step === "reasoning" ? "reasoning" : "permissions";
+            const tab = Array.from(document.querySelectorAll(".sheet-tab")).find((b) =>
+              (b.textContent ?? "").trim().toLowerCase().startsWith(want),
+            );
+            if (tab) tab.click();
           }
           setTimeout(() => {
             const dialogs = document.querySelectorAll('[role="dialog"]').length;
