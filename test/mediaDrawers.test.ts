@@ -20,7 +20,7 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | unde
 }
 
 describe("SchedulesDrawer edit", () => {
-  it("keeps the daemon refusal visible instead of reloading it away", async () => {
+  it("keeps the daemon refusal visible instead of reloading it away", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "schedules.list") {
         return {
@@ -40,7 +40,7 @@ describe("SchedulesDrawer edit", () => {
         return { ok: false, message: "timeout is only allowed for code and shell actions" };
       }
       return undefined;
-    });
+    }, t);
     const mounted = render(createElement(SchedulesDrawer, { onClose: () => undefined }));
     try {
       await flush();
@@ -75,7 +75,7 @@ describe("SchedulesDrawer edit", () => {
 });
 
 describe("SchedulesDrawer timeout edits", () => {
-  it("clears a code automation timeout with false and leaves the name out when unchanged", async () => {
+  it("clears a code automation timeout with false and leaves the name out when unchanged", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "schedules.list") {
         return {
@@ -94,7 +94,7 @@ describe("SchedulesDrawer timeout edits", () => {
       }
       if (method === "schedules.update") return { ok: true };
       return undefined;
-    });
+    }, t);
     const mounted = render(createElement(SchedulesDrawer, { onClose: () => undefined }));
     try {
       await flush();
@@ -122,11 +122,11 @@ describe("SchedulesDrawer timeout edits", () => {
 });
 
 describe("AssetsDrawer states", () => {
-  it("shows an RPC error without also claiming the session has no assets", async () => {
+  it("shows an RPC error without also claiming the session has no assets", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "assets.list") throw new Error("daemon failed");
       return undefined;
-    });
+    }, t);
     const mounted = render(
       createElement(AssetsDrawer, { sessionID: "ses_1", onClose: () => undefined }),
     );
@@ -141,7 +141,7 @@ describe("AssetsDrawer states", () => {
     }
   });
 
-  it("shows an open failure reason instead of silently doing nothing", async () => {
+  it("shows an open failure reason instead of silently doing nothing", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "assets.list") {
         return {
@@ -161,7 +161,7 @@ describe("AssetsDrawer states", () => {
       }
       if (method === "assets.open") return { opened: false, reason: "missing-file" };
       return undefined;
-    });
+    }, t);
     const mounted = render(
       createElement(AssetsDrawer, { sessionID: "ses_1", onClose: () => undefined }),
     );
@@ -176,7 +176,7 @@ describe("AssetsDrawer states", () => {
     }
   });
 
-  it("explains the flag-off state instead of showing an empty list", async () => {
+  it("explains the flag-off state instead of showing an empty list", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "assets.list") {
         return {
@@ -186,7 +186,7 @@ describe("AssetsDrawer states", () => {
         };
       }
       return undefined;
-    });
+    }, t);
     const mounted = render(
       createElement(AssetsDrawer, { sessionID: "ses_1", onClose: () => undefined }),
     );

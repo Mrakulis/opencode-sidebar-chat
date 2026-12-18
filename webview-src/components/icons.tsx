@@ -9,7 +9,6 @@ import type { ReactNode } from "react";
 export type IconName =
   | "mic"
   | "menu"
-  | "gear"
   | "overflow"
   | "pencil"
   | "branch"
@@ -19,7 +18,6 @@ export type IconName =
   | "trash"
   | "plus"
   | "send"
-  | "diff"
   | "folder"
   | "inbox"
   | "usage"
@@ -44,12 +42,6 @@ const NODES: Record<IconName, ReactNode> = {
       <path d="M2.5 4h11" />
       <path d="M2.5 8h11" />
       <path d="M2.5 12h11" />
-    </>
-  ),
-  gear: (
-    <>
-      <circle cx="8" cy="8" r="2.3" />
-      <path d="M8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.35 1.35M11.15 11.15l1.35 1.35M12.5 3.5l-1.35 1.35M4.85 11.15 3.5 12.5" />
     </>
   ),
   overflow: (
@@ -105,13 +97,6 @@ const NODES: Record<IconName, ReactNode> = {
     <>
       <path d="M8 12V4" />
       <path d="M5 7l3-3 3 3" />
-    </>
-  ),
-  diff: (
-    <>
-      <path d="M4 3v6" />
-      <path d="M1 6h6" />
-      <path d="M9.5 11.5h5.5" />
     </>
   ),
   folder: (

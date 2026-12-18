@@ -47,7 +47,9 @@ async function probe(method, path, body) {
           tag = parsed._tag ?? (Array.isArray(parsed) ? "array" : "json");
         }
       } catch {
-        tag = text.slice(0, 40).replace(/\s+/g, " ");
+        // Unparseable body (e.g. the daemon's bare `404 page not found`):
+        // leave tag empty so a missing route is not reported as existing.
+        tag = "";
       }
     }
     const contentType = (res.headers.get("content-type") ?? "").toLowerCase();

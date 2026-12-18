@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { attachmentKind, extensionLabel, lineRangeOf } from "../lib/attachments";
 import { loadAttachmentPreview } from "../lib/attachmentPreview";
 import { errorMessage } from "../lib/failure";
@@ -78,6 +78,17 @@ export function AttachmentChip({
   const [resolved, setResolved] = useState<AttachmentPreviewResult | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>(undefined);
+  /** Sequence guard: load results are tied to the URI that requested them. */
+  const loadSeqRef = useRef(0);
+
+  // A reused chip (keyed by index in some callers) may receive a different
+  // file: drop the previous file's preview state and invalidate in-flight loads.
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    setResolved(undefined);
+    setFailed(undefined);
+    setBusy(false);
+  }, [file.uri]);
 
   // Composer blob first, then a data-URI attachment (already inline, no round
   // trip), then the host data URL once it arrives.
@@ -107,17 +118,24 @@ export function AttachmentChip({
     (force: boolean) => {
       if (!file.uri) return;
       if (!force && (file.textPreview || resolved)) return;
+      const seq = ++loadSeqRef.current;
       setBusy(true);
       setFailed(undefined);
       loadAttachmentPreview(file.uri, file.name, file.mime)
-        .then((r) => setResolved(r))
+        .then((r) => {
+          if (seq !== loadSeqRef.current) return;
+          setResolved(r);
+        })
         .catch((e: unknown) => {
+          if (seq !== loadSeqRef.current) return;
           // Say what happened. "No preview for this file type" used to be
           // printed for a failed round trip too, which reads as a verdict on
           // the file rather than on the transport and hides the reason.
           setFailed(errorMessage(e));
         })
-        .finally(() => setBusy(false));
+        .finally(() => {
+          if (seq === loadSeqRef.current) setBusy(false);
+        });
     },
     [file.textPreview, file.uri, file.name, file.mime, resolved],
   );

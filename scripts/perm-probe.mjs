@@ -1,7 +1,7 @@
 // One-off probe: capture the real permission.asked payload for an edit action.
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
@@ -14,6 +14,11 @@ if (!endpoint) {
 const c = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
 
 const dir = mkdtempSync(join(tmpdir(), "oc2-probe-"));
+process.on("exit", () => {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 // Force the edit permission to ask so we capture a real permission.asked payload.
 writeFileSync(
   join(dir, "opencode.jsonc"),
@@ -46,6 +51,7 @@ let mySessionId = null;
         .reply({ sessionID: d.sessionID, requestID: d.id ?? d.requestID, decision: "reject" })
         .catch((e) => console.log("reply failed", e.message));
     }
+    if (ev.data?.sessionID !== mySessionId) continue;
     if (
       ev.type === "session.execution.failed" ||
       ev.type === "session.idle" ||

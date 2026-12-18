@@ -57,7 +57,10 @@ test("dictation config and page helpers validate model and build URL", () => {
   );
   assert.equal(parseDictationConfigBody({}), undefined);
   assert.equal(parseDictationConfigBody({ model: { providerID: "", id: "x" } }), undefined);
-  assert.equal(parseDictationConfigBody({ model: { providerID: "a", id: "b" }, language: 3 }), undefined);
+  assert.equal(
+    parseDictationConfigBody({ model: { providerID: "a", id: "b" }, language: 3 }),
+    undefined,
+  );
   assert.match(dictatePagePath("dist"), /resources[\\/]dictate[\\/]index\.html$/);
   const url = new URL(dictatePageUrl("http://127.0.0.1:12421/", "tok"));
   assert.equal(url.pathname, "/opencode2/dictate");
@@ -464,12 +467,8 @@ test("open() explains every refusal instead of opening a page", async () => {
   assert.equal((await noKey.service.open()).kind, "unavailable");
 
   const noBase = harness({ companionBaseUrl: async () => undefined, open });
-  assert.match(
-    (await noBase.service.open()).kind === "unavailable"
-      ? ((await noBase.service.open()) as { reason: string }).reason
-      : "",
-    /companion/i,
-  );
+  const noBaseResult = await noBase.service.open();
+  assert.match(noBaseResult.kind === "unavailable" ? noBaseResult.reason : "", /companion/i);
 
   const noMint = harness({ mintToken: async () => undefined, open });
   assert.equal((await noMint.service.open()).kind, "unavailable");
@@ -626,14 +625,20 @@ test("dictate() opens the dictation page, stages raw text, and ends in dictate m
 
 test("dictate() refuses without a companion, without a mint, on open failure, or while busy", async () => {
   let opened = 0;
-  const noBase = harness({ companionBaseUrl: async () => undefined, open: async () => void (opened += 1) });
+  const noBase = harness({
+    companionBaseUrl: async () => undefined,
+    open: async () => void (opened += 1),
+  });
   const noBaseResult = await noBase.service.dictate({ model: { providerID: "o", id: "w" } });
-  assert.match(
-    noBaseResult.kind === "unavailable" ? noBaseResult.reason : "",
-    /companion/i,
+  assert.match(noBaseResult.kind === "unavailable" ? noBaseResult.reason : "", /companion/i);
+  const noMint = harness({
+    mintDictation: async () => undefined,
+    open: async () => void (opened += 1),
+  });
+  assert.equal(
+    (await noMint.service.dictate({ model: { providerID: "o", id: "w" } })).kind,
+    "unavailable",
   );
-  const noMint = harness({ mintDictation: async () => undefined, open: async () => void (opened += 1) });
-  assert.equal((await noMint.service.dictate({ model: { providerID: "o", id: "w" } })).kind, "unavailable");
   const badOpen = harness({
     open: async () => {
       throw new Error("no browser");

@@ -269,6 +269,11 @@ export abstract class WebviewHost {
 
     const pushState = (): void => this.pushState();
 
+    // A disposed webview cannot tell about its browser voice page any more;
+    // stop watching so the next voice/dictation call is not refused for up to
+    // 90 minutes by a dead page.
+    this.disposables.push({ dispose: () => void this.rpc.voice.cancel() });
+
     // Immediate push + delayed safety net — the webview JS may not have
     // registered its message listener yet when setup runs, especially during
     // auto-start where connect() resolves asynchronously.

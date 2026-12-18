@@ -88,6 +88,12 @@ export const GO_USAGE_TIMEOUT_MS = 10_000;
 export const GO_USAGE_ATTEMPTS = 3;
 /** Gap before a retry; a reset connection comes back in well under a second. */
 export const GO_USAGE_RETRY_MS = 500;
+/**
+ * Shared deadline for all attempts of one credential: the webview RPC times
+ * out at 30s, so three 10s attempts plus backoff (31.5s) would surface as a
+ * generic RPC timeout instead of "unreachable".
+ */
+export const GO_USAGE_BUDGET_MS = 25_000;
 
 const WINDOW_IDS: readonly GoUsageWindowID[] = ["rolling", "weekly", "monthly"];
 
@@ -365,12 +371,15 @@ async function fetchGoUsage(credential: GoCredential, deps: GoUsageDeps): Promis
   const doFetch = deps.fetchImpl ?? defaultFetch;
   let res: FetchLikeResponse | undefined;
   let transportError: unknown;
+  const deadline = now() + GO_USAGE_BUDGET_MS;
   for (let attempt = 1; attempt <= GO_USAGE_ATTEMPTS; attempt += 1) {
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
     try {
       res = await doFetch(GO_USAGE_URL, {
         headers: { authorization: `Bearer ${credential.token}`, accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(GO_USAGE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(GO_USAGE_TIMEOUT_MS, remaining)),
       });
       break;
     } catch (error) {
@@ -378,6 +387,8 @@ async function fetchGoUsage(credential: GoCredential, deps: GoUsageDeps): Promis
       // outage costs the extra attempts, which is cheaper than a blank drawer.
       transportError = error;
       if (attempt < GO_USAGE_ATTEMPTS) {
+        const retryAt = now() + (deps.retryMs ?? GO_USAGE_RETRY_MS) * attempt;
+        if (retryAt >= deadline) break;
         await new Promise((resolve) =>
           setTimeout(resolve, (deps.retryMs ?? GO_USAGE_RETRY_MS) * attempt),
         );

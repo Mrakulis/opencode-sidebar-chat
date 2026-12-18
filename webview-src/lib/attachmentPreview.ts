@@ -13,7 +13,24 @@ import type { AttachmentPreviewResult } from "../../src/attachmentPreview";
  */
 
 const CACHE_MAX = 64;
-const cache = new Map<string, Promise<AttachmentPreviewResult>>();
+const CACHE_MAX_CHARS = 16_000_000;
+interface CacheEntry {
+  promise: Promise<AttachmentPreviewResult>;
+  chars: number;
+}
+const cache = new Map<string, CacheEntry>();
+let cacheChars = 0;
+
+function estimatePreviewChars(result: AttachmentPreviewResult): number {
+  if (result.kind === "image") return result.dataUrl.length;
+  if (result.kind === "text") return result.text.length;
+  return 0;
+}
+
+function evict(entry: CacheEntry): void {
+  cacheChars = Math.max(0, cacheChars - entry.chars);
+  entry.chars = 0;
+}
 
 export function loadAttachmentPreview(
   uri: string,
@@ -21,17 +38,49 @@ export function loadAttachmentPreview(
   mime?: string,
 ): Promise<AttachmentPreviewResult> {
   const hit = cache.get(uri);
-  if (hit) return hit;
-  const pending = rpc
+  if (hit) {
+    // Refresh recency on a hit so an actively viewed attachment is not evicted.
+    cache.delete(uri);
+    cache.set(uri, hit);
+    return hit.promise;
+  }
+  const entry: CacheEntry = {
+    promise: Promise.resolve({ kind: "none", reason: "binary" }),
+    chars: 0,
+  };
+  entry.promise = rpc
     .call<AttachmentPreviewResult>("attachment.preview", { uri, name, mime })
+    .then((result) => {
+      entry.chars = estimatePreviewChars(result);
+      cacheChars += entry.chars;
+      evictToBudget();
+      return result;
+    })
     .catch((e: unknown) => {
-      cache.delete(uri);
+      const current = cache.get(uri);
+      if (current === entry) {
+        cache.delete(uri);
+        evict(entry);
+      }
       throw e;
     });
-  cache.set(uri, pending);
-  if (cache.size > CACHE_MAX) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+  cache.set(uri, entry);
+  while (cache.size > CACHE_MAX) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = cache.get(oldestKey);
+    if (oldest) evict(oldest);
+    cache.delete(oldestKey);
   }
-  return pending;
+  return entry.promise;
+}
+
+function evictToBudget(): void {
+  while (cacheChars > CACHE_MAX_CHARS && cache.size > 1) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = cache.get(oldestKey);
+    if (oldest) evict(oldest);
+    cache.delete(oldestKey);
+  }
 }

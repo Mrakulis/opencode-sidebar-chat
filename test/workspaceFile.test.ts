@@ -34,7 +34,9 @@ describe("planWorkspaceFile", () => {
 
   it("refuses the workspace folder itself", () => {
     const base = path.join(root, "work", "project");
-    assert.equal(planWorkspaceFile(base, base).ok, true);
+    const plan = planWorkspaceFile(base, base);
+    assert.equal(plan.ok, false);
+    assert.match(plan.error ?? "", /file inside the workspace/);
   });
 
   it("refuses an empty path", () => {

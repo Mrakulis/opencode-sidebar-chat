@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "../lib/rpc";
 import { Drawer } from "./Drawer";
 
@@ -40,6 +40,8 @@ export function SkillsDrawer({ directory, onClose }: Props) {
   const [fileError, setFileError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** Sequence guard: only the latest file read may write the panel. */
+  const readSeqRef = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -58,6 +60,7 @@ export function SkillsDrawer({ directory, onClose }: Props) {
   const selected = skills.find((s) => s.id === selectedID);
 
   const readFile = async (skillID: string, path: string): Promise<void> => {
+    const seq = ++readSeqRef.current;
     setBusy(true);
     setFileError(undefined);
     setFileText(undefined);
@@ -67,6 +70,7 @@ export function SkillsDrawer({ directory, onClose }: Props) {
         path,
         ...(directory ? { directory } : {}),
       });
+      if (seq !== readSeqRef.current) return;
       if (res?.ok) {
         setFileText(res.text ?? "");
         if (res.truncated) setFileText((t) => `${t ?? ""}\n… (truncated)`);
@@ -74,9 +78,10 @@ export function SkillsDrawer({ directory, onClose }: Props) {
         setFileError(`The daemon has no file "${path}" in this skill.`);
       }
     } catch (e) {
+      if (seq !== readSeqRef.current) return;
       setFileError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      if (seq === readSeqRef.current) setBusy(false);
     }
   };
 
@@ -114,6 +119,8 @@ export function SkillsDrawer({ directory, onClose }: Props) {
               className="chip"
               aria-pressed={skill.id === selectedID}
               onClick={() => {
+                readSeqRef.current += 1;
+                setBusy(false);
                 setSelectedID(skill.id);
                 setFilePath("SKILL.md");
                 setFileText(undefined);
@@ -138,7 +145,7 @@ export function SkillsDrawer({ directory, onClose }: Props) {
               spellCheck={false}
               onChange={(e) => setFilePath(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && filePath.trim())
+                if (e.key === "Enter" && filePath.trim() && !busy)
                   void readFile(selected.id, filePath.trim());
               }}
             />

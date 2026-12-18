@@ -54,6 +54,7 @@ describe("isVisible", () => {
 
   it("supports neq and multiselect includes semantics", () => {
     const notProd = text({ when: [{ key: "mode", op: "neq", value: "prod" }] });
+    assert.equal(isVisible(notProd, {}), false); // unanswered is false for neq too
     assert.equal(isVisible(notProd, { mode: "dev" }), true);
     assert.equal(isVisible(notProd, { mode: "prod" }), false);
 

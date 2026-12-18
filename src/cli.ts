@@ -508,7 +508,19 @@ export async function repairNpmOwnedCli(
     return undefined;
   }
   const prefix = await npmGlobalPrefix();
-  if (!isUnderNpmGlobal(cli.program, prefix)) {
+  // The resolved program may be node.exe or cmd.exe (a shim), so also check
+  // the real path, display path and any absolute path carried in prefixArgs.
+  const candidates = [cli.realPath, cli.program, cli.display, ...cli.prefixArgs].flatMap(
+    (value) => {
+      if (typeof value !== "string") return [];
+      const cleaned = value
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .replace(/^'(.*)'$/, "$1");
+      return path.isAbsolute(cleaned) ? [cleaned] : [];
+    },
+  );
+  if (!isUnderNpmGlobal(cli.program, prefix, process.platform, candidates)) {
     log.debug(`CLI repair not applicable: ${cli.program} is not under the npm global prefix`);
     return undefined;
   }
@@ -755,9 +767,10 @@ export async function installCliHidden(
   return {
     ok: false,
     command: attempted,
-    detail: options.length === 0 && lastDetail === "no install method succeeded"
-      ? noInstallMethodMessage()
-      : lastDetail,
+    detail:
+      options.length === 0 && lastDetail === "no install method succeeded"
+        ? noInstallMethodMessage()
+        : lastDetail,
     needsTerminal: false,
     tried,
   };

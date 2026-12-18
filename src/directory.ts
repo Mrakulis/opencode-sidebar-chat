@@ -44,6 +44,8 @@ export function planWorkspaceFile(baseDir: string, filePath: unknown): Workspace
   const base = path.resolve(baseDir);
   const resolved = path.resolve(base, filePath.trim());
   if (!isInside(resolved, base)) return { ok: false, error: "path escapes workspace" };
+  // The workspace folder itself is a directory, not a writable plan file.
+  if (resolved === base) return { ok: false, error: "path must name a file inside the workspace" };
   return { ok: true, path: resolved };
 }
 

@@ -77,8 +77,16 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
             return typeof acc === "string" ? acc : undefined;
           };
           let changed = false;
-          const content = mm.content.map((p) => {
-            if ((p.type === "text" || p.type === "reasoning") && typeof p.text === "string") {
+          const lastPartIndex = new Map<string, number>();
+          mm.content.forEach((p, idx) => {
+            if (p.type === "text" || p.type === "reasoning") lastPartIndex.set(p.type, idx);
+          });
+          const content = mm.content.map((p, partIndex) => {
+            if (
+              (p.type === "text" || p.type === "reasoning") &&
+              typeof p.text === "string" &&
+              lastPartIndex.get(p.type) === partIndex
+            ) {
               const candidate = streamedPartText(p.type, p.text, lm, accFor(p.type));
               if (candidate !== undefined) {
                 changed = true;
@@ -128,9 +136,7 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
               const localLen = len(localTool);
               if (localTool && localLen > len(p)) {
                 changed = true;
-                const localState = (
-                  localTool as { state?: { content?: unknown[] } }
-                ).state;
+                const localState = (localTool as { state?: { content?: unknown[] } }).state;
                 if (localState) {
                   return {
                     ...p,
@@ -168,9 +174,7 @@ export function useMessageRefresh(deps: MessageRefreshDeps): (sessionId: string)
             return kept.length > 0;
           }
           const text =
-            typeof (m as { text?: unknown }).text === "string"
-              ? (m as { text: string }).text
-              : "";
+            typeof (m as { text?: unknown }).text === "string" ? (m as { text: string }).text : "";
           if (t === "system") {
             return !(REMINDER_MARKER_RE.test(text) || REMINDER_PHRASE_RE.test(text));
           }

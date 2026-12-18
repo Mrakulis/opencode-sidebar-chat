@@ -657,13 +657,10 @@ export function Composer(props: Props) {
         }
         return;
       }
+      const draftText = text;
+      const draftAttachments = attachments;
       setText("");
-      setAttachments((a) => {
-        a.forEach((x) => {
-          if (x.preview) URL.revokeObjectURL(x.preview);
-        });
-        return [];
-      });
+      setAttachments([]);
       try {
         // Delivery only matters while a run is active — an idle send just starts a
         // turn; the preference is kept for follow-ups during the run.
@@ -685,7 +682,14 @@ export function Composer(props: Props) {
           props.busy ? delivery : undefined,
           mentions.agents.length > 0 || mentions.skills.length > 0 ? mentions : undefined,
         );
+        for (const x of draftAttachments) {
+          if (x.preview) URL.revokeObjectURL(x.preview);
+        }
       } catch (e) {
+        // The send failed: put the draft (and its attachments) back so a
+        // transport error never costs the user their prompt or files.
+        setText((current) => (current.length === 0 ? draftText : current));
+        setAttachments((current) => (current.length === 0 ? draftAttachments : current));
         setError(errorMessage(e));
         setTimeout(() => setError(undefined), 4000);
       }
@@ -830,7 +834,8 @@ export function Composer(props: Props) {
     return ids[0];
   }, [activeModelVariants]);
   const activeReasoningLevel = props.activeModel?.variant ?? defaultVariantId ?? "Default";
-  const activeReasoningLabel = activeReasoningLevel === "default" ? "Default" : activeReasoningLevel;
+  const activeReasoningLabel =
+    activeReasoningLevel === "default" ? "Default" : activeReasoningLevel;
   // The label must show the EFFECTIVE state: a session put into auto-accept via
   // "Allow for session" approves everything without prompting, so displaying a
   // bare "Ask first" there would be misleading.

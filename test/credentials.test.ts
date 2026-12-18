@@ -43,8 +43,10 @@ function harness(connections: Row[]) {
       list: async () => ({ connections: list }),
       remove: async (input: Row) => {
         const id = String(input.credentialID);
-        if (!list.some((c) => c.id === id)) return; // server no-ops here
+        // Record every attempt before the server's id check, so a regression
+        // that passes an integration id is visible in `removed`.
         removed.push(id);
+        if (!list.some((c) => c.id === id)) return; // server no-ops here
         list = list.filter((c) => c.id !== id);
       },
       activate: async (input: Row) => {
@@ -122,8 +124,9 @@ describe("credentialRemoveLabeled", () => {
   it("never passes an integration id to the server", async () => {
     const h = harness([conn("credential", "cred_ours", "mcp api key")]);
     await h.api.credentialRemoveLabeled(INTEGRATION, "mcp api key");
-    assert.ok(
-      !h.removed.includes(INTEGRATION),
+    assert.deepEqual(
+      h.removed,
+      ["cred_ours"],
       "integration id must not be used as a credential id",
     );
   });

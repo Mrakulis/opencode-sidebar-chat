@@ -13,7 +13,6 @@
  *
  *   OC2_COMPANION_PASS=secret node dist/companion.js --host 0.0.0.0 --port 12421 \
  *     --user opencode --settings <path> --cli-program <path> [--cli-prefix <arg>...]
- *   node dist/companion.js --status --port 12421
  *
  * The password comes from `OC2_COMPANION_PASS`, not argv: a command line is
  * readable by every local user (`ps`, `/proc/<pid>/cmdline`) while a child's
@@ -66,7 +65,6 @@ interface Args {
   autostartDir?: string;
   cliProgram?: string;
   cliPrefix: string[];
-  statusOnly: boolean;
   /** Publish the companion through a public `@opentunnel` hostname. */
   tunnel: boolean;
 }
@@ -84,7 +82,6 @@ function parseArgs(argv: string[]): Args {
     pass: process.env[HOST_PASSWORD_ENV] ?? "",
     cors: [],
     cliPrefix: [],
-    statusOnly: false,
     tunnel: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -123,9 +120,6 @@ function parseArgs(argv: string[]): Args {
       case "--cli-prefix":
         out.cliPrefix.push(next());
         break;
-      case "--status":
-        out.statusOnly = true;
-        break;
       case "--tunnel":
         out.tunnel = true;
         break;
@@ -139,8 +133,8 @@ function parseArgs(argv: string[]): Args {
 /**
  * Append-only file logger. The host has no VS Code output channel, so the
  * companion writes its own log next to its runtime file and the tray offers
- * "Open log". Rotation is intentionally absent: one bounded file per launch
- * keeps size sane without a rotation dependency.
+ * "Open log". The file rotates to `<name>.1` once it passes 2 MB so a long-lived
+ * host cannot grow it without bound, without adding a dependency.
  *
  * Writes are SYNCHRONOUS on purpose: the host exits with `process.exit(1)` when
  * it cannot bind, and a buffered stream loses exactly the lines that explain
@@ -149,14 +143,17 @@ function parseArgs(argv: string[]): Args {
  * per SSE open/close and errors — so the synchronous cost is irrelevant.
  */
 class FileLog implements CompanionLogger {
+  private size = 0;
+  private readonly maxBytes = 2 * 1024 * 1024;
   constructor(
     private readonly file: string,
     private readonly debugEnabled: boolean,
   ) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
+      this.size = fs.statSync(file).size;
     } catch {
-      /* the first write will report it */
+      /* no log yet */
     }
   }
 
@@ -165,7 +162,18 @@ class FileLog implements CompanionLogger {
       error instanceof Error ? error.message : error === undefined ? "" : String(error);
     const line = `${new Date().toISOString()} [${level}] ${message}${detail ? `: ${detail}` : ""}\n`;
     try {
+      if (this.size + line.length > this.maxBytes) {
+        // Keep one previous log and start a fresh file instead of growing forever.
+        try {
+          fs.rmSync(`${this.file}.1`, { force: true });
+          fs.renameSync(this.file, `${this.file}.1`);
+        } catch {
+          /* rotation is best effort */
+        }
+        this.size = 0;
+      }
       fs.appendFileSync(this.file, line, "utf8");
+      this.size += Buffer.byteLength(line, "utf8");
     } catch {
       /* logging must never take the server down */
     }
@@ -387,19 +395,6 @@ async function main(): Promise<void> {
   const launchConfig = configFromArgs(args);
   const fingerprint = hostConfigFingerprint(launchConfig);
 
-  // `--status` is a one-shot probe used by the extension before spawning, so
-  // it does not leave a process (or a log) behind.
-  if (args.statusOnly) {
-    const serving = await discoverEndpoint(log);
-    writeRuntimeFile(dir, {
-      bind: args.host,
-      port: args.port,
-      daemonUp: !!serving,
-      checkedAt: Date.now(),
-    });
-    return;
-  }
-
   const server = new CompanionServer({
     log,
     discoverEndpoint: () => discoverEndpoint(log),
@@ -532,7 +527,9 @@ async function main(): Promise<void> {
     copyDir: dir,
     resolvePhoneUrl,
     onCopyPhoneUrl: (url) => {
-      if (copyToClipboard(url, { spawn, log })) log.info(`tray: copied ${url}`);
+      void copyToClipboard(url, { spawn, log }).then((copied) => {
+        if (copied) log.info(`tray: copied ${url}`);
+      });
     },
     autostart: autostartTrayState(autostartDirPath),
     onToggleAutostart: () => {

@@ -75,8 +75,14 @@ describe("decodeUpdatePolicy", () => {
 
 describe("resolveUpdatePolicy", () => {
   it("takes the last document that answers", () => {
-    assert.equal(resolveUpdatePolicy(['{"update":"disable"}', undefined, '{"update":"auto"}']), "auto");
-    assert.equal(resolveUpdatePolicy(['{"update":"auto"}', '{"update":"disable"}', undefined]), "disable");
+    assert.equal(
+      resolveUpdatePolicy(['{"update":"disable"}', undefined, '{"update":"auto"}']),
+      "auto",
+    );
+    assert.equal(
+      resolveUpdatePolicy(['{"update":"auto"}', '{"update":"disable"}', undefined]),
+      "disable",
+    );
   });
 
   it("skips documents without a policy", () => {
@@ -112,11 +118,10 @@ describe("updatePolicyConfigDirs", () => {
     ]);
   });
 
-  it("puts an explicit OPENCODE_CONFIG_DIR first, as upstream does", () => {
+  it("replaces the default with an explicit OPENCODE_CONFIG_DIR, as upstream does", () => {
     const override = path.join(home, "custom");
     const dirs = updatePolicyConfigDirs({ OPENCODE_CONFIG_DIR: override }, home, false);
-    assert.equal(dirs[0], override);
-    assert.ok(dirs.length > 1, "the default stays as a fallback");
+    assert.deepEqual(dirs, [override]);
   });
 
   it("reads the host's config inside a Flatpak sandbox", () => {
@@ -162,9 +167,6 @@ describe("automaticUpdateMode", () => {
   });
 
   it("only offers when nobody says auto, which is the default", () => {
-    assert.equal(
-      automaticUpdateMode({ checkForUpdates: true, autoUpdate: false }),
-      "notify",
-    );
+    assert.equal(automaticUpdateMode({ checkForUpdates: true, autoUpdate: false }), "notify");
   });
 });

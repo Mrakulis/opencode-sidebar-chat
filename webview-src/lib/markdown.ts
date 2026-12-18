@@ -38,13 +38,46 @@ export function wrapCodeBlock(inner: string): string {
   return `<div class="md-code"><button class="md-copy" type="button" title="Copy code">copy</button>${inner}</div>`;
 }
 
-/** Bounded text -> HTML memo; the feed re-renders on every streamed delta. */
-const markdownCache = new Map<string, string>();
-const MARKDOWN_CACHE_MAX = 200;
+/**
+ * Bounded text -> HTML memo; the feed re-renders on every streamed delta.
+ * Entries are LRU (a hit refreshes recency) and bounded by total characters so
+ * a long transcript's static parts stay cached instead of thrashing a count cap.
+ */
+const markdownCache = new Map<string, { html: string; chars: number }>();
+const MARKDOWN_CACHE_MAX_CHARS = 1_000_000;
+let markdownCacheChars = 0;
+
+function readMarkdownCache(text: string): string | undefined {
+  const hit = markdownCache.get(text);
+  if (hit === undefined) return undefined;
+  markdownCache.delete(text);
+  markdownCache.set(text, hit);
+  return hit.html;
+}
+
+function writeMarkdownCache(text: string, html: string): void {
+  if (text.length > MARKDOWN_CACHE_MAX_CHARS) return;
+  const previous = markdownCache.get(text);
+  if (previous) {
+    markdownCacheChars -= previous.chars;
+    markdownCache.delete(text);
+  }
+  markdownCache.set(text, { html, chars: text.length });
+  markdownCacheChars += text.length;
+  while (markdownCacheChars > MARKDOWN_CACHE_MAX_CHARS && markdownCache.size > 1) {
+    const oldest = markdownCache.keys().next().value;
+    if (oldest === undefined) break;
+    const entry = markdownCache.get(oldest);
+    markdownCache.delete(oldest);
+    if (entry) markdownCacheChars -= entry.chars;
+  }
+}
+
+let purifier = DOMPurify;
 
 /** Markdown -> sanitized HTML. Code blocks keep plain <pre><code> styling. */
 export function renderMarkdown(text: string): string {
-  const cached = markdownCache.get(text);
+  const cached = readMarkdownCache(text);
   if (cached !== undefined) return cached;
   const renderer = new marked.Renderer();
   const origCode = renderer.code.bind(renderer) as (...args: unknown[]) => string;
@@ -123,14 +156,14 @@ export function renderMarkdown(text: string): string {
     breaks: true,
     renderer,
   }) as string;
-  const sanitized = DOMPurify.sanitize(html, {
+  if (!purifier.isSupported && typeof window !== "undefined") {
+    // Module evaluated before a DOM existed (tests / SSR): bind it to window now.
+    purifier = (DOMPurify as unknown as (root: unknown) => typeof DOMPurify)(window);
+  }
+  const sanitized = purifier.sanitize(html, {
     FORBID_TAGS: ["style", "input", "form"],
     ADD_ATTR: ["target", "class", "type"],
   });
-  markdownCache.set(text, sanitized);
-  if (markdownCache.size > MARKDOWN_CACHE_MAX) {
-    const oldest = markdownCache.keys().next().value;
-    if (oldest !== undefined) markdownCache.delete(oldest);
-  }
+  writeMarkdownCache(text, sanitized);
   return sanitized;
 }

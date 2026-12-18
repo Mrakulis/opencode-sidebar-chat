@@ -44,6 +44,10 @@ export class AutoTitleWatcher implements vscode.Disposable {
   }
 
   private async maybeTitle(sessionID: string): Promise<void> {
+    // Only the focused window titles: session.execution.succeeded is broadcast
+    // to every open window, and each one would otherwise spend its own paid
+    // session.generate request for the same rename.
+    if (!vscode.window.state.focused) return;
     if (!this.enabled() || this.inflight.has(sessionID) || this.attempted.has(sessionID)) return;
     this.inflight.add(sessionID);
     try {

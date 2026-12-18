@@ -70,7 +70,8 @@ if (ep) {
   const c = OpenCode.make({ baseUrl: ep.url, headers: Service.headers(ep) });
   const h = await c.server.info();
   console.log(`health: v${h.version} pid ${h.pid} — OK`);
-  process.exit(0);
+  // A skip, not a pass: the hidden-spawn path did not run.
+  process.exit(2);
 }
 
 const cli = await resolveCli();

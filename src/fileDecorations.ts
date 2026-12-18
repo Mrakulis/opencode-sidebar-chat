@@ -15,10 +15,12 @@ import * as path from "node:path";
  * the turn that caused it.
  */
 
-/** Windows paths are case-insensitive; compare them folded. */
+/** Windows and macOS (APFS default) paths are case-insensitive; fold them. */
 function keyOf(target: string): string {
   const normalized = path.normalize(target);
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  return process.platform === "win32" || process.platform === "darwin"
+    ? normalized.toLowerCase()
+    : normalized;
 }
 
 export class AgentFileDecorations implements vscode.FileDecorationProvider {

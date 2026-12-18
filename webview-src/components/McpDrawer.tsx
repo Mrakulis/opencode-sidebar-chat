@@ -47,6 +47,8 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
   const [poolNew, setPoolNew] = useState<"" | "on" | "off">("");
   /** Server name being edited; the form doubles as the editor. */
   const [editing, setEditing] = useState<string | undefined>(undefined);
+  /** Full authored config loaded for an edit, so unmodeled keys survive save. */
+  const [loadedConfig, setLoadedConfig] = useState<Record<string, unknown> | undefined>(undefined);
   /** `KEY=value` per line, for a local server's environment. */
   const [envDraft, setEnvDraft] = useState("");
   const [cwd, setCwd] = useState("");
@@ -178,6 +180,7 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       setDisabled(cfg.disabled === true);
       setCodemodeNew(cfg.codemode !== false);
       setPoolNew(cfg.pool === true ? "on" : cfg.pool === false ? "off" : "");
+      setLoadedConfig(cfg);
       setEditing(server.name);
       setAdding(true);
     } catch (e) {
@@ -188,6 +191,7 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
   const resetForm = (): void => {
     setAdding(false);
     setEditing(undefined);
+    setLoadedConfig(undefined);
     setName("");
     setUrl("");
     setCommand("");
@@ -202,10 +206,14 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
     const clean = name.trim();
     if (!clean) return;
     try {
+      // Editing is a re-add: start from the authored config so keys the form
+      // does not model (headers, auth, timeouts) are not silently discarded.
+      const base = editing && loadedConfig ? { ...loadedConfig } : {};
       if (kind === "remote") {
         await rpc.call("mcp.add", {
           name: clean,
           config: {
+            ...base,
             type: "remote",
             url: url.trim(),
             disabled,
@@ -216,18 +224,19 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       } else {
         const argv = parseArgv(command);
         const environment = parseEnv(envDraft);
-        await rpc.call("mcp.add", {
-          name: clean,
-          config: {
-            type: "local",
-            command: argv,
-            ...(Object.keys(environment).length > 0 ? { environment } : {}),
-            ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
-            disabled,
-            codemode: codemodeNew,
-            ...(poolNew ? { pool: poolNew === "on" } : {}),
-          },
-        });
+        const config: Record<string, unknown> = {
+          ...base,
+          type: "local",
+          command: argv,
+          disabled,
+          codemode: codemodeNew,
+          ...(poolNew ? { pool: poolNew === "on" } : {}),
+        };
+        if (Object.keys(environment).length > 0) config.environment = environment;
+        else if (editing) delete config.environment;
+        if (cwd.trim()) config.cwd = cwd.trim();
+        else if (editing) delete config.cwd;
+        await rpc.call("mcp.add", { name: clean, config });
       }
       resetForm();
       await refresh();
@@ -332,7 +341,19 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       title="MCP servers"
       onClose={onClose}
       actions={
-        <button type="button" className="primary" onClick={() => setAdding((v) => !v)}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => {
+            if (adding) {
+              resetForm();
+              return;
+            }
+            setLoadedConfig(undefined);
+            setEditing(undefined);
+            setAdding(true);
+          }}
+        >
           {adding ? "Cancel" : "Add"}
         </button>
       }

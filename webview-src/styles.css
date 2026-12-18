@@ -832,9 +832,6 @@ and the chat-width row adds a second such group. */
   align-items: center;
 }
 .row-provider {
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-family: var(--oc2-mono);
   font-size: calc(var(--oc2-font-size) - 3px);
   color: var(--oc2-fg-muted);
@@ -6591,10 +6588,6 @@ so the generic running dot would double it. */
 }
 
 @media (max-width: 400px) {
-  .session-context {
-    display: none;
-  }
-
   .subagent-stats {
     grid-template-columns: 1fr;
   }

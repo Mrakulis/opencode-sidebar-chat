@@ -23,15 +23,17 @@ function assistantMsg(
 // ---- useShellWatches -------------------------------------------------------
 
 describe("useShellWatches", () => {
-  it("polls shell.output with the session directory while a shell runs", async () => {
-    const stub = stubRpc(() => ({ output: "" }));
+  it("polls shell.output with the session directory while a shell runs", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const stub = stubRpc(() => ({ output: "" }), t);
     const messagesRef = { current: [] as AnyMessage[] };
     const { result, unmount } = renderHook(() => useShellWatches(messagesRef, () => undefined));
 
     act(() => result.current.watchShellOutput("sh1", "m1", "t1", "/dir"));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 1100));
+      t.mock.timers.tick(1000);
     });
+    await flush();
     const calls = callsFor(stub, "shell.output");
     unmount();
     stub.restore();
@@ -43,7 +45,7 @@ describe("useShellWatches", () => {
 
   it("starts only one poller per tool call", async (t) => {
     t.mock.timers.enable({ apis: ["setInterval"] });
-    const stub = stubRpc(() => ({ output: "" }));
+    const stub = stubRpc(() => ({ output: "" }), t);
     const { result, unmount } = renderHook(() => useShellWatches({ current: [] }, () => undefined));
 
     act(() => {
@@ -62,7 +64,7 @@ describe("useShellWatches", () => {
 
   it("stops polling a shell on request and on unmount", async (t) => {
     t.mock.timers.enable({ apis: ["setInterval"] });
-    const stub = stubRpc(() => ({ output: "" }));
+    const stub = stubRpc(() => ({ output: "" }), t);
     const { result, unmount } = renderHook(() => useShellWatches({ current: [] }, () => undefined));
 
     act(() => result.current.watchShellOutput("sh1", "m1", "t1"));
@@ -100,8 +102,8 @@ function turnDeps(over: Partial<TurnActionDeps> = {}): TurnActionDeps {
 }
 
 describe("useTurnActions", () => {
-  it("undo stages and commits at the newest assistant message", async () => {
-    const stub = stubRpc(() => ({}));
+  it("undo stages and commits at the newest assistant message", async (t) => {
+    const stub = stubRpc(() => ({}), t);
     const revertTargetRef = { current: undefined as string | undefined };
     const deps = turnDeps({
       messagesRef: { current: [assistantMsg("a1", []), { type: "user", id: "u1", text: "x" }] },
@@ -117,8 +119,8 @@ describe("useTurnActions", () => {
     assert.equal(revertTargetRef.current, "a1");
   });
 
-  it("redo is a no-op when the newest assistant is already the target", async () => {
-    const stub = stubRpc(() => ({}));
+  it("redo is a no-op when the newest assistant is already the target", async (t) => {
+    const stub = stubRpc(() => ({}), t);
     const deps = turnDeps({
       messagesRef: { current: [assistantMsg("a1", [])] },
       revertTargetRef: { current: "a1" },
@@ -131,12 +133,12 @@ describe("useTurnActions", () => {
     assert.equal(callsFor(stub, "session.revert.stage").length, 0);
   });
 
-  it("import refreshes the list and selects the created session", async () => {
+  it("import refreshes the list and selects the created session", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "dialog.openText") return '{"v":1}';
       if (method === "session.import") return { id: "new1" };
       return undefined;
-    });
+    }, t);
     const selected: Array<string | undefined> = [];
     const deps = turnDeps({ selectSession: (id) => selected.push(id) });
     const { result } = renderHook(() => useTurnActions(deps));
@@ -148,8 +150,8 @@ describe("useTurnActions", () => {
     assert.equal(callsFor(stub, "session.import").length, 1);
   });
 
-  it("openWorkingDiff passes directory and branch", async () => {
-    const stub = stubRpc(() => undefined);
+  it("openWorkingDiff passes directory and branch", async (t) => {
+    const stub = stubRpc(() => undefined, t);
     const deps = turnDeps({ composerDirectory: "/work", vcsBranch: "main" });
     const { result } = renderHook(() => useTurnActions(deps));
     await act(async () => {
@@ -188,10 +190,11 @@ function makeMessageDeps(): { deps: MessageRefreshDeps; captured(): AnyMessage[]
 }
 
 describe("useMessageRefresh", () => {
-  it("keeps longer local streamed text over the server snapshot", async () => {
-    const stub = stubRpc(() => [
-      assistantMsg("a1", [{ type: "text", text: "hel" }], { agent: "build" }),
-    ]);
+  it("keeps longer local streamed text over the server snapshot", async (t) => {
+    const stub = stubRpc(
+      () => [assistantMsg("a1", [{ type: "text", text: "hel" }], { agent: "build" })],
+      t,
+    );
     const { deps, captured } = makeMessageDeps();
     deps.messagesRef.current = [
       assistantMsg("a1", [{ type: "text", text: "hello" }], { agent: "build" }),
@@ -205,11 +208,14 @@ describe("useMessageRefresh", () => {
     assert.equal(content.content[0]?.text, "hello");
   });
 
-  it("filters system-reminder content out of the list", async () => {
-    const stub = stubRpc(() => [
-      assistantMsg("a1", [{ type: "text", text: "<system-reminder>noise</system-reminder>" }]),
-      assistantMsg("a2", [{ type: "text", text: "real answer" }]),
-    ]);
+  it("filters system-reminder content out of the list", async (t) => {
+    const stub = stubRpc(
+      () => [
+        assistantMsg("a1", [{ type: "text", text: "<system-reminder>noise</system-reminder>" }]),
+        assistantMsg("a2", [{ type: "text", text: "real answer" }]),
+      ],
+      t,
+    );
     const { deps, captured } = makeMessageDeps();
     const { result } = renderHook(() => useMessageRefresh(deps));
     await act(async () => {
@@ -222,10 +228,18 @@ describe("useMessageRefresh", () => {
     );
   });
 
-  it("keeps user text that merely looks like a reminder", async () => {
-    const stub = stubRpc(() => [
-      { type: "user", id: "u1", text: "You are in the wrong folder, check /src", time: { created: 1 } },
-    ]);
+  it("keeps user text that merely looks like a reminder", async (t) => {
+    const stub = stubRpc(
+      () => [
+        {
+          type: "user",
+          id: "u1",
+          text: "You are in the wrong folder, check /src",
+          time: { created: 1 },
+        },
+      ],
+      t,
+    );
     const { deps, captured } = makeMessageDeps();
     const { result } = renderHook(() => useMessageRefresh(deps));
     await act(async () => {
@@ -238,8 +252,8 @@ describe("useMessageRefresh", () => {
     );
   });
 
-  it("stamps the sticky plan/build tag onto user messages", async () => {
-    const stub = stubRpc(() => [{ type: "user", id: "u1", text: "hi", time: { created: 1 } }]);
+  it("stamps the sticky plan/build tag onto user messages", async (t) => {
+    const stub = stubRpc(() => [{ type: "user", id: "u1", text: "hi", time: { created: 1 } }], t);
     const { deps, captured } = makeMessageDeps();
     deps.getPlanOverlay("s1").set("u1", "plan");
     const { result } = renderHook(() => useMessageRefresh(deps));
@@ -250,15 +264,18 @@ describe("useMessageRefresh", () => {
     assert.equal((captured()?.[0] as unknown as { planAtSend?: string }).planAtSend, "plan");
   });
 
-  it("captures the newest assistant failure and clears it on success", async () => {
-    const stub = stubRpc(() => [
-      assistantMsg("a1", [{ type: "text", text: "ok" }], {
-        agent: "build",
-        finish: "error",
-        error: { message: "boom" },
-        model: { id: "m", providerID: "p" },
-      }),
-    ]);
+  it("captures the newest assistant failure and clears it on success", async (t) => {
+    const stub = stubRpc(
+      () => [
+        assistantMsg("a1", [{ type: "text", text: "ok" }], {
+          agent: "build",
+          finish: "error",
+          error: { message: "boom" },
+          model: { id: "m", providerID: "p" },
+        }),
+      ],
+      t,
+    );
     const { deps } = makeMessageDeps();
     const { result } = renderHook(() => useMessageRefresh(deps));
     await act(async () => {
@@ -268,9 +285,12 @@ describe("useMessageRefresh", () => {
     assert.equal(deps.lastFailureRef.current?.modelKey, "p/m");
 
     stub.restore();
-    const stub2 = stubRpc(() => [
-      assistantMsg("a1", [{ type: "text", text: "ok" }], { agent: "build", finish: "stop" }),
-    ]);
+    const stub2 = stubRpc(
+      () => [
+        assistantMsg("a1", [{ type: "text", text: "ok" }], { agent: "build", finish: "stop" }),
+      ],
+      t,
+    );
     await act(async () => {
       await result.current("s1");
     });

@@ -75,8 +75,12 @@ interface ParsedVersion {
 }
 
 function parseParts(version: string): ParsedVersion | undefined {
-  const [core, prerel] = version.split(/[-+]/, 2);
-  const nums = (core ?? "").split(".");
+  // Build metadata (`+abc`) is ignored, not a prerelease: only `-` starts one.
+  const withoutBuild = version.split("+", 1)[0] ?? "";
+  const dash = withoutBuild.indexOf("-");
+  const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;
+  const prerel = dash >= 0 ? withoutBuild.slice(dash + 1) : undefined;
+  const nums = core.split(".");
   if (nums.length !== 3) return undefined;
   const numbers = nums.map((n) => (/^\d+$/.test(n) ? Number(n) : Number.NaN));
   if (numbers.some((n) => Number.isNaN(n))) return undefined;

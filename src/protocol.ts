@@ -735,6 +735,8 @@ export type RpcMethod =
   | "mobile.remind.set"
   // optional voice sessions (off by default, page runs in a browser)
   | "voice.open"
+  // stop watching a voice/dictation page (e.g. a dead tab)
+  | "voice.cancel"
   // say the answered reply of a spoken request in the live call
   | "voice.speakReply"
   // speech/transcription (2.6.0)
@@ -759,9 +761,7 @@ export type VoiceOpenResult =
   { kind: "ok"; model: string } | { kind: "unavailable"; reason: string };
 
 /** What `speech.dictate` answers: opened in the browser, or why it could not. */
-export type SpeechDictateResult =
-  | { kind: "ok" }
-  | { kind: "unavailable"; reason: string };
+export type SpeechDictateResult = { kind: "ok" } | { kind: "unavailable"; reason: string };
 
 /** Additive health fields the phone tolerates; see AGENTS.md V2 rules. */
 export interface CompanionDialAddress {

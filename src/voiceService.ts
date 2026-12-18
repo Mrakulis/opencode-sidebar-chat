@@ -53,7 +53,9 @@ export interface VoiceServiceDeps {
    */
   sessionConfigJson(): string;
   /** Mint the page's token: in-process, or through the detached host. */
-  mintToken(session?: Record<string, unknown>): Promise<{ token: string; ttlMs: number } | undefined>;
+  mintToken(
+    session?: Record<string, unknown>,
+  ): Promise<{ token: string; ttlMs: number } | undefined>;
   /** Mint a purpose-bound dictation token carrying the chosen model. */
   mintDictation(config: DictationConfig): Promise<{ token: string; ttlMs: number } | undefined>;
   /** URL for the companion's dictation page plus its token. */
@@ -231,7 +233,8 @@ export class VoiceService {
     if (this.running || this.opening) {
       return {
         kind: "unavailable",
-        reason: "A voice or dictation page is already open. Finish that one, or close its browser tab.",
+        reason:
+          "A voice or dictation page is already open. Finish that one, or close its browser tab.",
       };
     }
     this.opening = true;
@@ -286,6 +289,13 @@ export class VoiceService {
     if (this.timer !== undefined) this.clear(this.timer);
     this.timer = undefined;
     this.running = false;
+  }
+
+  /** Explicit cancel from the host/UI; false when there was nothing to cancel. */
+  cancel(): boolean {
+    if (!this.running) return false;
+    this.stop();
+    return true;
   }
 
   /** One drain. Public so a test can drive the loop without a timer. */

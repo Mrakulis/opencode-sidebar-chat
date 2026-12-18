@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import net from "node:net";
 import { after, describe, it } from "node:test";
+import { freePort, startOwned } from "./companionHarness";
 import {
   CompanionServer,
   probeCompanionHealth,
@@ -28,16 +28,6 @@ const silentLog: CompanionLogger = {
   error: () => {},
 };
 
-/** A port the OS just handed out and released, so the bind below cannot collide. */
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
-
 interface Started {
   server: CompanionServer;
   url: string;
@@ -49,24 +39,25 @@ async function startCompanion(
   hostVersion = "1.2.3",
   deps: Pick<CompanionHostDeps, "startDaemon" | "daemonStartWaitMs" | "trayActive"> = {},
 ): Promise<Started> {
-  const port = await freePort();
-  const server = new CompanionServer({
-    log: silentLog,
-    discoverEndpoint,
-    endpointHeaders: () => ({}),
-    hostVersion,
-    ...deps,
+  const started = await startOwned({
+    configFor: (port) => ({
+      enabled: true,
+      hostname: "127.0.0.1",
+      port,
+      username: USER,
+      password: PASS,
+      cors: [],
+    }),
+    serverFor: () =>
+      new CompanionServer({
+        log: silentLog,
+        discoverEndpoint,
+        endpointHeaders: () => ({}),
+        hostVersion,
+        ...deps,
+      }),
   });
-  const cfg: ListenConfig = {
-    enabled: true,
-    hostname: "127.0.0.1",
-    port,
-    username: USER,
-    password: PASS,
-    cors: [],
-  };
-  await server.start(cfg);
-  return { server, url: `http://127.0.0.1:${port}`, cfg };
+  return { server: started.server, url: started.url, cfg: started.cfg };
 }
 
 const running: CompanionServer[] = [];

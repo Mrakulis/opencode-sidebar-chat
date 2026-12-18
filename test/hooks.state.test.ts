@@ -47,8 +47,8 @@ describe("useSessions", () => {
 });
 
 describe("useCompanionRunning", () => {
-  it("reads status on mount and exposes a settable flag", async () => {
-    const stub = stubRpc(() => ({ running: true }));
+  it("reads status on mount and exposes a settable flag", async (t) => {
+    const stub = stubRpc(() => ({ running: true }), t);
     const { result, unmount } = renderHook(() => useCompanionRunning());
     await flush();
     try {
@@ -61,10 +61,10 @@ describe("useCompanionRunning", () => {
     }
   });
 
-  it("keeps false when the call fails, and refreshes on window focus", async () => {
+  it("keeps false when the call fails, and refreshes on window focus", async (t) => {
     const stub = stubRpc(() => {
       throw new Error("offline");
-    });
+    }, t);
     const { result, unmount } = renderHook(() => useCompanionRunning());
     await flush();
     try {
@@ -81,7 +81,7 @@ describe("useCompanionRunning", () => {
 
   it("polls every 10 seconds", async (t) => {
     t.mock.timers.enable({ apis: ["setInterval"] });
-    const stub = stubRpc(() => ({ running: true }));
+    const stub = stubRpc(() => ({ running: true }), t);
     const { unmount } = renderHook(() => useCompanionRunning());
     await flush();
     try {
@@ -97,9 +97,9 @@ describe("useCompanionRunning", () => {
 });
 
 describe("useCliUpdate", () => {
-  it("applies an update and stores the pushed state", async () => {
+  it("applies an update and stores the pushed state", async (t) => {
     const state = { updateAvailable: true, installed: "1", latest: "2" };
-    const stub = stubRpc((method) => (method === "cli.update" ? state : {}));
+    const stub = stubRpc((method) => (method === "cli.update" ? state : {}), t);
     const notes: string[] = [];
     const { result } = renderHook(() => useCliUpdate((m) => notes.push(m)));
     await act(async () => {
@@ -111,10 +111,10 @@ describe("useCliUpdate", () => {
     assert.equal(callsFor(stub, "cli.update").length, 1);
   });
 
-  it("reports a failed update through notify", async () => {
+  it("reports a failed update through notify", async (t) => {
     const stub = stubRpc(() => {
       throw new Error("no channel");
-    });
+    }, t);
     const notes: string[] = [];
     const { result } = renderHook(() => useCliUpdate((m) => notes.push(m)));
     await act(async () => {
@@ -125,10 +125,10 @@ describe("useCliUpdate", () => {
     assert.match(notes[0] ?? "", /no channel/);
   });
 
-  it("surfaces a refusal the host reported in result", async () => {
+  it("surfaces a refusal the host reported in result", async (t) => {
     // With no banner left, this line has to reach the notice bar or a click
     // would look like it did nothing.
-    const stub = stubRpc(() => ({ updateAvailable: false, result: "not npm-managed" }));
+    const stub = stubRpc(() => ({ updateAvailable: false, result: "not npm-managed" }), t);
     const notes: string[] = [];
     const { result } = renderHook(() => useCliUpdate((m) => notes.push(m)));
     await act(async () => {
@@ -140,12 +140,12 @@ describe("useCliUpdate", () => {
 });
 
 describe("useVcs", () => {
-  it("fetches branch and counts once when connected", async () => {
+  it("fetches branch and counts once when connected", async (t) => {
     const stub = stubRpc((method) => {
       if (method === "vcs.info") return { branch: "main" };
       if (method === "vcs.status") return { files: 1, added: 2, removed: 3 };
       return undefined;
-    });
+    }, t);
     const { result } = renderHook(() => useVcs(true, "/work"));
     await flush();
     stub.restore();
@@ -154,8 +154,8 @@ describe("useVcs", () => {
     assert.equal(callsFor(stub, "vcs.info")[0]?.params["directory"], "/work");
   });
 
-  it("does not fetch while disconnected", async () => {
-    const stub = stubRpc(() => undefined);
+  it("does not fetch while disconnected", async (t) => {
+    const stub = stubRpc(() => undefined, t);
     const { unmount } = renderHook(() => useVcs(false, "/work"));
     await flush();
     unmount();
@@ -164,17 +164,20 @@ describe("useVcs", () => {
     assert.equal(callsFor(stub, "vcs.status").length, 0);
   });
 
-  it("debounces scheduled counts into one scan", async () => {
-    const stub = stubRpc(() => ({ files: 0, added: 0, removed: 0 }));
+  it("debounces scheduled counts into one scan", async (t) => {
+    const stub = stubRpc(() => ({ files: 0, added: 0, removed: 0 }), t);
     const { result, unmount } = renderHook(() => useVcs(false, "/work"));
     await flush();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     act(() => {
       result.current.scheduleVcsCounts();
       result.current.scheduleVcsCounts();
       result.current.scheduleVcsCounts();
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 1300));
+      t.mock.timers.tick(1200);
+      await Promise.resolve();
+      await Promise.resolve();
     });
     const count = callsFor(stub, "vcs.status").length;
     unmount();

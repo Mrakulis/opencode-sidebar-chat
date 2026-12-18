@@ -101,17 +101,19 @@ export function SavedPermissionsDrawer({
   /** Persist the session's ruleset. `session.update` replaces the whole array. */
   const saveSessionRules = async (
     next: Array<{ action: string; resource: string; effect: string }>,
-  ): Promise<void> => {
-    if (!sessionID) return;
+  ): Promise<boolean> => {
+    if (!sessionID) return false;
     setSavingRules(true);
     setError(undefined);
     const previous = sessionRules;
     setSessionRules(next);
     try {
       await rpc.call("session.permissions.set", { sessionID, rules: next });
+      return true;
     } catch (e) {
       setSessionRules(previous);
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setSavingRules(false);
     }
@@ -240,7 +242,8 @@ export function SavedPermissionsDrawer({
                 void saveSessionRules([
                   ...sessionRules,
                   { action: ruleAction.trim(), resource, effect: ruleEffect },
-                ]).then(() => {
+                ]).then((ok) => {
+                  if (!ok) return;
                   setRuleAction("");
                   setRuleResource("");
                   setRuleEffect("ask");

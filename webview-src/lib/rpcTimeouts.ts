@@ -46,5 +46,7 @@ const LONG_RUNNING_MS: Record<string, number> = {
 
 /** The timeout for one RPC method, in milliseconds. */
 export function timeoutForMethod(method: string): number {
-  return LONG_RUNNING_MS[method] ?? DEFAULT_RPC_TIMEOUT_MS;
+  return Object.hasOwn(LONG_RUNNING_MS, method)
+    ? (LONG_RUNNING_MS[method] ?? DEFAULT_RPC_TIMEOUT_MS)
+    : DEFAULT_RPC_TIMEOUT_MS;
 }

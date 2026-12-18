@@ -84,15 +84,23 @@ export interface RpcStub {
   restore(): void;
 }
 
+/** Node's test context: only `after` is needed to clean up a stub. */
+export interface TestContextLike {
+  after(fn: () => void): void;
+}
+
+const originalRpcCall = rpc.call;
+
 /**
  * Replace the webview's rpc singleton with a fake for one test. `handler`
  * receives the method and params and returns the resolved value; throw to
- * reject. Call `restore()` in a `finally`.
+ * reject. Pass the node:test context so `t.after` restores it even when the
+ * test throws; `restore()` remains available for explicit cleanup.
  */
 export function stubRpc(
   handler: (method: string, params: Record<string, unknown>) => unknown,
+  t?: TestContextLike,
 ): RpcStub {
-  const original = rpc.call;
   const calls: RpcCall[] = [];
   const fake = async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
     const safeParams = params ?? {};
@@ -100,12 +108,12 @@ export function stubRpc(
     return handler(method, safeParams);
   };
   (rpc as unknown as { call: typeof fake }).call = fake;
-  return {
-    calls,
-    restore: () => {
-      (rpc as unknown as { call: typeof original }).call = original;
-    },
+  const restore = (): void => {
+    // Always restore the real singleton, even if an earlier test leaked.
+    (rpc as unknown as { call: typeof originalRpcCall }).call = originalRpcCall;
   };
+  t?.after(restore);
+  return { calls, restore };
 }
 
 /** Methods called with the given name, in order. */

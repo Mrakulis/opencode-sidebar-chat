@@ -50,6 +50,11 @@ if (process.argv[2] === "--spawner") {
 }
 
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-probe-"));
+process.on("exit", () => {
+  try {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  } catch {}
+});
 
 function fail(message) {
   console.error(`FAIL: ${message}`);

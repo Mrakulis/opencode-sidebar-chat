@@ -246,6 +246,45 @@ export function readDisabledMarker(
  *
  * Returns false only when the file exists but cannot be rewritten.
  */
+/** Range of the `"opencode2.server": { ... }` object body, if present. */
+function serverBlockRange(raw: string): { start: number; end: number } | undefined {
+  const key = /"opencode2\.server"\s*:\s*\{/.exec(raw);
+  if (!key) return undefined;
+  const start = key.index + key[0].length;
+  let depth = 1;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < raw.length; i++) {
+    const char = raw[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "/" && raw[i + 1] === "/") {
+      while (i < raw.length && raw[i] !== "\n") i++;
+      continue;
+    }
+    if (char === "/" && raw[i + 1] === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    if (char === "{") depth++;
+    else if (char === "}") {
+      depth--;
+      if (depth === 0) return { start, end: i };
+    }
+  }
+  return undefined;
+}
+
 export function persistDisabled(
   settingsPath: string,
   log: MinimalLogger,
@@ -279,12 +318,17 @@ export function persistDisabled(
     const raw = fs.readFileSync(settingsPath, "utf8");
     // Match the flat or nested spelling of the key, preserving surrounding
     // formatting. Only the value is replaced; comments and indentation survive.
+    // The nested spelling is scoped to the `opencode2.server` object so an
+    // unrelated `"listenEnabled"` elsewhere in settings.json is never flipped.
     const flat = /("opencode2\.server\.listenEnabled"\s*:\s*)(true|false)/;
     const nested = /("listenEnabled"\s*:\s*)(true|false)/;
     let next: string;
+    const block = serverBlockRange(raw);
     if (flat.test(raw)) next = raw.replace(flat, "$1false");
-    else if (nested.test(raw)) next = raw.replace(nested, "$1false");
-    else {
+    else if (block && nested.test(raw.slice(block.start, block.end))) {
+      const body = raw.slice(block.start, block.end).replace(nested, "$1false");
+      next = raw.slice(0, block.start) + body + raw.slice(block.end);
+    } else {
       // Key absent: insert it before the final closing brace of the top level.
       const idx = raw.lastIndexOf("}");
       if (idx === -1) {

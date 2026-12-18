@@ -12,7 +12,7 @@
  */
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import path from "node:path";
@@ -58,6 +58,11 @@ const preferred = zen.find((m) => m.id === "big-pickle") ?? zen[0];
 console.log(`model: ${preferred ? `${preferred.providerID}/${preferred.id}` : "(server default)"}`);
 
 const dir = mkdtempSync(join(tmpdir(), "oc2-qperm-"));
+process.on("exit", () => {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 writeFileSync(
   join(dir, "opencode.jsonc"),
   JSON.stringify(
@@ -172,6 +177,7 @@ let finished = false;
       }
     }
 
+    if (ev.data?.sessionID !== mySessionId) continue;
     if (ev.type === "session.idle") {
       finished = true;
       break;
@@ -212,15 +218,18 @@ try {
 console.log("");
 console.log("================ VERDICT ================");
 const gateFired = !!questionAsk;
+const pendingListCarries = pendingListHasQuestion === "YES";
 const formCreated = seen.form.length > 0;
 const toolResolved = toolStatus === "completed";
 console.log(`1. question gate ask fired: ${gateFired ? "PASS" : "FAIL"}`);
-console.log(`2. REST pending list carries it: ${pendingListHasQuestion}`);
+console.log(
+  `2. REST pending list carries it: ${pendingListCarries ? "PASS" : `FAIL (${pendingListHasQuestion})`}`,
+);
 console.log(`3. form created after grant: ${formCreated ? "PASS" : "FAIL"}`);
 console.log(`4. form.reply accepted: ${answered ? "PASS" : "FAIL"}`);
 console.log(`5. question tool resolved: ${toolResolved ? "PASS" : `FAIL (status=${toolStatus})`}`);
 if (toolOutput) console.log(`   tool output: ${toolOutput}`);
-const ok = gateFired && formCreated && answered && toolResolved;
+const ok = gateFired && pendingListCarries && formCreated && answered && toolResolved;
 console.log("QUESTION-PERM-PROBE DONE");
 
 await client.session.remove({ sessionID: created.id }).catch(() => {});

@@ -78,8 +78,8 @@ function baseRpc(method: string, params: Record<string, unknown>): unknown {
 }
 
 describe("App reconnect resync", () => {
-  it("refetches the open session's messages when the connection comes back", async () => {
-    const stub = stubRpc(baseRpc);
+  it("refetches the open session's messages when the connection comes back", async (t) => {
+    const stub = stubRpc(baseRpc, t);
     const mounted = render(createElement(App));
     try {
       await flush();
@@ -104,8 +104,8 @@ describe("App reconnect resync", () => {
 });
 
 describe("App explorer badges", () => {
-  it("sends the changed-file list once, not once per transcript refresh", async () => {
-    const stub = stubRpc(baseRpc);
+  it("sends the changed-file list once, not once per transcript refresh", async (t) => {
+    const stub = stubRpc(baseRpc, t);
     const mounted = render(createElement(App));
     try {
       await flush();
@@ -133,8 +133,8 @@ describe("App explorer badges", () => {
 });
 
 describe("App session deletion", () => {
-  it("drops the open session when another client deletes it", async () => {
-    const stub = stubRpc(baseRpc);
+  it("drops the open session when another client deletes it", async (t) => {
+    const stub = stubRpc(baseRpc, t);
     const mounted = render(createElement(App));
     try {
       await flush();
@@ -160,7 +160,7 @@ describe("App session deletion", () => {
 });
 
 describe("App session switching", () => {
-  it("keeps pending permissions and other sessions' forms", async () => {
+  it("keeps pending permissions and other sessions' forms", async (t) => {
     const second = {
       ...SESSION,
       id: "ses_2",
@@ -196,7 +196,7 @@ describe("App session switching", () => {
           void params;
           return undefined;
       }
-    });
+    }, t);
     const mounted = render(createElement(App));
     try {
       await flush();
@@ -231,8 +231,8 @@ describe("App session switching", () => {
 });
 
 describe("App permission answer", () => {
-  it("hides the card it just answered even while the server still lists it", async () => {
-    const stub = stubRpc(baseRpc);
+  it("hides the card it just answered even while the server still lists it", async (t) => {
+    const stub = stubRpc(baseRpc, t);
     const mounted = render(createElement(App));
     try {
       await flush();
@@ -249,12 +249,21 @@ describe("App permission answer", () => {
       await flush();
 
       // The refetch that `permission.replied` triggers still sees the request
-      // (the server lags). The answered card must not come back.
+      // (the server lags). The answered card must not come back. Wait for that
+      // refetch to actually complete instead of a fixed sleep.
+      const before = callsFor(stub, "permissions.pending").length;
       push({
         type: "event",
         event: { type: "permission.replied", data: { sessionID: "ses_1", requestID: "perm_1" } },
       });
-      await flush(300);
+      for (let i = 0; i < 100 && callsFor(stub, "permissions.pending").length <= before; i++) {
+        await flush(10);
+      }
+      await flush();
+      assert.ok(
+        callsFor(stub, "permissions.pending").length > before,
+        "the answered permission never refetched",
+      );
 
       const again = [...mounted.container.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Allow once",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as http from "node:http";
-import net from "node:net";
 import { after, describe, it } from "node:test";
+import { freePort } from "./companionHarness";
 import {
   companionHostFromArgs,
   companionPortFromArgs,
@@ -28,15 +28,6 @@ const ARGS = [
   "--settings",
   "/tmp/settings.json",
 ];
-
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 const servers: http.Server[] = [];
 after(async () => {

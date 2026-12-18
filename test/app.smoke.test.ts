@@ -24,8 +24,8 @@ async function flushFrame(): Promise<void> {
 }
 
 describe("App mount smoke", () => {
-  it("mounts and renders the shell without throwing", async () => {
-    const stub = stubRpc(defaultRpc);
+  it("mounts and renders the shell without throwing", async (t) => {
+    const stub = stubRpc(defaultRpc, t);
     const mounted = render(createElement(App));
     try {
       await flushFrame();
@@ -37,8 +37,8 @@ describe("App mount smoke", () => {
     }
   });
 
-  it("handles a connection push and a staged prefill through the router", async () => {
-    const stub = stubRpc(defaultRpc);
+  it("handles a connection push and a staged prefill through the router", async (t) => {
+    const stub = stubRpc(defaultRpc, t);
     const mounted = render(createElement(App));
     try {
       await flushFrame();

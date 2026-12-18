@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import net from "node:net";
 import { after, describe, it } from "node:test";
+import { startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
-import { expectedAuthHeader, type ListenConfig } from "../src/listenConfig";
+import { expectedAuthHeader } from "../src/listenConfig";
 import type { OpenTunnel, OpenTunnelState } from "../src/opentunnel";
 import { pairToken, verifyPairToken } from "../src/pairing";
 
@@ -20,15 +20,6 @@ const AUTH = expectedAuthHeader(USER, PASS);
 const TUNNEL_HOST = "abc123def456.opentunnel.xyz";
 
 const silentLog: CompanionLogger = { info: () => {}, debug: () => {}, error: () => {} };
-
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 /** A stand-in for `OpenTunnelService` that attaches instantly. */
 class FakeTunnel implements OpenTunnel {
@@ -59,24 +50,25 @@ interface Started {
 }
 
 async function startCompanion(tunnel = false): Promise<Started> {
-  const port = await freePort();
-  const server = new CompanionServer({
-    log: silentLog,
-    discoverEndpoint: async () => undefined,
-    endpointHeaders: () => ({}),
-    ...(tunnel ? { tunnelHome: process.cwd(), openTunnel: () => new FakeTunnel() } : {}),
+  const started = await startOwned({
+    configFor: (port) => ({
+      enabled: true,
+      hostname: "127.0.0.1",
+      port,
+      username: USER,
+      password: PASS,
+      cors: [],
+      tunnel,
+    }),
+    serverFor: () =>
+      new CompanionServer({
+        log: silentLog,
+        discoverEndpoint: async () => undefined,
+        endpointHeaders: () => ({}),
+        ...(tunnel ? { tunnelHome: process.cwd(), openTunnel: () => new FakeTunnel() } : {}),
+      }),
   });
-  const cfg: ListenConfig = {
-    enabled: true,
-    hostname: "127.0.0.1",
-    port,
-    username: USER,
-    password: PASS,
-    cors: [],
-    tunnel,
-  };
-  await server.start(cfg);
-  return { server, port };
+  return { server: started.server, port: started.port };
 }
 
 interface Res {

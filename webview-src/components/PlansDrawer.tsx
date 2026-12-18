@@ -59,13 +59,20 @@ export function PlansDrawer({ onClose, canRun, onRunPrompt }: Props) {
     const base = contentRef.current;
     if (!base) return;
     const next = t.status === "done" ? "open" : ("done" as PlanTask["status"]);
-    const updated = setTaskStatus(base, t.line, next);
-    contentRef.current = updated;
-    setContent(updated); // optimistic
+    const optimistic = setTaskStatus(base, t.line, next);
+    contentRef.current = optimistic;
+    setContent(optimistic); // optimistic
     savingRef.current++;
     // Serialize saves so rapid toggles land in order; only the LAST save
     // re-reads, and a failure re-reads to discard just the failed write.
     const run = saveChainRef.current.then(async () => {
+      // Rebuild from the live ref inside the queued task: if an earlier queued
+      // save failed and reloaded the server copy, this toggle must not
+      // re-apply the failed state it was computed from at click time.
+      const current = contentRef.current ?? base;
+      const updated = setTaskStatus(current, t.line, next);
+      contentRef.current = updated;
+      setContent(updated);
       try {
         await rpc.call("plan.save", { path, content: updated });
       } catch (e) {

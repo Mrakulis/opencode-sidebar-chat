@@ -36,6 +36,8 @@ export function SecretsDrawer({ directory, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
+  /** Row key awaiting a second click: secrets cannot be read back or undone. */
+  const [armedRemove, setArmedRemove] = useState<string | undefined>(undefined);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -118,25 +120,54 @@ export function SecretsDrawer({ directory, onClose }: Props) {
       {error && <div className="shell-error">{error}</div>}
       {note && <div className="usage-hint">{note}</div>}
       {available && rows.length === 0 && <div className="usage-hint">No secrets stored.</div>}
-      {rows.map((row) => (
-        <div key={`${row.scope}:${row.projectID ?? ""}:${row.name}`} className="shell-row">
-          <div>
-            <span className="chip">{row.scope}</span> <span className="shell-cmd">{row.name}</span>
-            {row.projectID && <span className="micro"> · project {row.projectID}</span>}
+      {rows.map((row) => {
+        const rowKey = `${row.scope}:${row.projectID ?? ""}:${row.name}`;
+        return (
+          <div key={rowKey} className="shell-row">
+            <div>
+              <span className="chip">{row.scope}</span>{" "}
+              <span className="shell-cmd">{row.name}</span>
+              {row.projectID && <span className="micro"> · project {row.projectID}</span>}
+            </div>
+            <div className="settings-actions">
+              {armedRemove === rowKey ? (
+                <>
+                  <button
+                    type="button"
+                    className="chip danger"
+                    disabled={busy}
+                    title={`Permanently delete ${row.name}`}
+                    onClick={() => {
+                      setArmedRemove(undefined);
+                      void remove(row);
+                    }}
+                  >
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={busy}
+                    onClick={() => setArmedRemove(undefined)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={busy}
+                  title={`Remove ${row.name}`}
+                  onClick={() => setArmedRemove(rowKey)}
+                >
+                  remove
+                </button>
+              )}
+            </div>
           </div>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="chip"
-              disabled={busy}
-              title={`Remove ${row.name}`}
-              onClick={() => void remove(row)}
-            >
-              remove
-            </button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
       {available && (
         <div className="shell-row">
           <div className="shell-run">

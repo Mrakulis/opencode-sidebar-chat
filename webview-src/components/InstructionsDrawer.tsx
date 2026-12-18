@@ -23,6 +23,10 @@ export function InstructionsDrawer({
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftsRef = useRef<Record<string, string>>({});
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
   const [focusKey, setFocusKey] = useState<string | undefined>(undefined);
   const [newKey, setNewKey] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
@@ -50,7 +54,13 @@ export function InstructionsDrawer({
           value: r.value,
         }))
         .filter((r) => r.key.length > 0);
-      setEntries(list);
+      const serverKeys = new Set(list.map((e) => e.key));
+      // Keep a locally added rule whose save has not landed on the server yet
+      // instead of replacing the list with the older server view.
+      setEntries((previous) => [
+        ...list,
+        ...previous.filter((e) => !serverKeys.has(e.key) && dirtyKeysRef.current.has(e.key)),
+      ]);
       const serverDrafts = Object.fromEntries(
         list.map((e) => [e.key, typeof e.value === "string" ? e.value : JSON.stringify(e.value)]),
       );
@@ -62,7 +72,6 @@ export function InstructionsDrawer({
         }
         return next;
       });
-      updateDirty((previous) => new Set([...previous].filter((key) => key in serverDrafts)));
       setError(undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -92,11 +101,15 @@ export function InstructionsDrawer({
     setError(undefined);
     try {
       await rpc.call("instructions.put", { sessionID: sessionId, key, value });
-      updateDirty((previous) => {
-        const next = new Set(previous);
-        next.delete(key);
-        return next;
-      });
+      // Clear dirty only when the draft still equals what was saved: typing
+      // while the save was in flight keeps the newer text marked unsaved.
+      if ((draftsRef.current[key] ?? "") === raw) {
+        updateDirty((previous) => {
+          const next = new Set(previous);
+          next.delete(key);
+          return next;
+        });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

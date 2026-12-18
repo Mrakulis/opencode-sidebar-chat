@@ -73,7 +73,10 @@ export function pickArtifactEntry(
   const wanted = declared ? normalizePath(declared) : "";
   if (wanted) {
     const exact = files[wanted] !== undefined ? wanted : byLower.get(wanted.toLowerCase());
-    if (exact) return exact;
+    // Only an HTML entry can be previewed as a document; a declared JS/CSS
+    // entry falls through to index.html or the first HTML file (and none means
+    // the caller hands the artifact to a browser).
+    if (exact && /\.html?$/i.test(exact)) return exact;
   }
   const index = byLower.get("index.html") ?? byLower.get("index.htm");
   if (index) return index;

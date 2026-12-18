@@ -84,21 +84,30 @@ export function groupByProject(
   sessions: SessionSummary[],
   currentDirectory?: string,
 ): SessionGroup[] {
-  const groups = new Map<string, SessionSummary[]>();
+  // On Windows the same folder can arrive with a different drive-letter case;
+  // bucket and compare folded, but keep the first raw key for display.
+  const platform =
+    typeof navigator === "undefined"
+      ? ""
+      : `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
+  const windowsPaths = /\bwin/i.test(platform);
+  const normalizeKey = (key: string): string => (windowsPaths ? key.toLowerCase() : key);
+  const groups = new Map<string, { key: string; items: SessionSummary[] }>();
   for (const session of rootSessions(sessions)) {
     const key = folderKey(session.location.directory);
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(session);
-    else groups.set(key, [session]);
+    const bucketKey = normalizeKey(key);
+    const bucket = groups.get(bucketKey);
+    if (bucket) bucket.items.push(session);
+    else groups.set(bucketKey, { key, items: [session] });
   }
-  const workspace = currentDirectory ? folderKey(currentDirectory) : undefined;
-  const rows = [...groups.entries()].map(([key, items]) => ({
+  const workspace = currentDirectory ? normalizeKey(folderKey(currentDirectory)) : undefined;
+  const rows = [...groups.entries()].map(([bucketKey, { key, items }]) => ({
     key,
     label: folderLabel(key),
     detail: key,
     sessions: sortByUpdated(items),
     newest: Math.max(...items.map(updatedAt)),
-    pinned: workspace !== undefined && foldersOverlap(workspace, key),
+    pinned: workspace !== undefined && foldersOverlap(workspace, bucketKey),
   }));
   rows.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;

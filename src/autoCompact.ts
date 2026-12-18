@@ -1,6 +1,10 @@
 import * as vscode from "vscode";
 import { createApi } from "./apiAdapter";
-import { compactionCutoff } from "./backgroundNote";
+import {
+  autoCompactDecision,
+  latestStepUsageFromMessages,
+  type StepTokenUsage,
+} from "./autoCompactRules";
 import type { OpenCodeController } from "./controller";
 import { Log } from "./log";
 
@@ -36,9 +40,10 @@ export class AutoCompactWatcher implements vscode.Disposable {
         }
       }
     });
-    // Refresh known context limits occasionally.
-    this.refreshLimits();
-    const timer = setInterval(() => this.refreshLimits(), 5 * 60_000);
+    // Refresh known context limits occasionally; check() also retries when the
+    // map is still empty because the constructor runs before connect().
+    void this.refreshLimits();
+    const timer = setInterval(() => void this.refreshLimits(), 5 * 60_000);
     this.disposables.push({ dispose: () => clearInterval(timer) });
   }
 
@@ -82,22 +87,24 @@ export class AutoCompactWatcher implements vscode.Disposable {
         providerID: string;
         id: string;
       };
-      const limit = this.contextLimits.get(`${providerID}/${id}`);
+      const key = `${providerID}/${id}`;
+      if (!this.contextLimits.has(key)) await this.refreshLimits();
+      const limit = this.contextLimits.get(key);
       if (!limit) return;
 
       // Session-level tokens are CUMULATIVE lifetime usage and survive
       // compaction — useless for threshold math. Use the newest assistant
       // step snapshot after the last compaction checkpoint instead.
       const usage = await this.latestStepUsage(sessionID);
-      if (!usage) return; // nothing post-compaction yet — don't guess
-      const total =
-        usage.input + usage.output + usage.reasoning + usage.cache.read + usage.cache.write;
-      const pct = (total / limit) * 100;
-      if (pct < threshold) return;
-
-      if (this.armed.get(sessionID) === false) return; // already compacted this run
+      const decision = autoCompactDecision({
+        threshold,
+        limit,
+        usage,
+        armed: this.armed.get(sessionID),
+      });
+      if (!decision.compact) return;
       this.log.info(
-        `auto-compacting ${sessionID}: ${Math.round(pct)}% of ${limit} tokens (threshold ${threshold}%)`,
+        `auto-compacting ${sessionID}: ${Math.round(decision.pct ?? 0)}% of ${limit} tokens (threshold ${threshold}%)`,
       );
       this.armed.set(sessionID, false);
       await createApi({ getClient: () => this.controller.getClient() }).compact(sessionID);
@@ -115,53 +122,21 @@ export class AutoCompactWatcher implements vscode.Disposable {
    * synthetic too but are not checkpoints, so they are skipped (shared rule in
    * `backgroundNote.ts`).
    */
-  private async latestStepUsage(
-    sessionID: string,
-  ): Promise<
-    | { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
-    | undefined
-  > {
+  private async latestStepUsage(sessionID: string): Promise<StepTokenUsage | undefined> {
     const client = this.controller.getClient();
     const res = await client.message.list({ sessionID });
-    const rows = (Array.isArray(res) ? res : (res.data ?? [])) as Array<{
-      type?: string;
-      time?: { created?: number };
-      tokens?: {
-        input: number;
-        output: number;
-        reasoning: number;
-        cache: { read: number; write: number };
-      };
-    }>;
-    const cutoff = compactionCutoff(rows);
-    let best;
-    let bestAt = -1;
-    for (const m of rows) {
-      const at = m.time?.created ?? 0;
-      if (
-        m.type !== "assistant" ||
-        !m.tokens ||
-        !(m.tokens.input > 0) ||
-        at <= cutoff ||
-        at < bestAt
-      )
-        continue;
-      bestAt = at;
-      best = m.tokens;
-    }
-    return best;
+    const rows = Array.isArray(res) ? res : (res.data ?? []);
+    return latestStepUsageFromMessages(rows);
   }
 
-  private refreshLimits(): void {
+  private async refreshLimits(): Promise<void> {
     try {
       const client = this.controller.getClient();
       // Go through the adapter's normalized `models()` so list-shape drift
       // (bare array vs `{data}`) can't break limit caching — reading `res.data`
       // directly silently returned nothing and disabled auto-compaction.
-      void createApi({ getClient: () => client })
-        .models()
-        .then((models) => this.setContextLimits(models))
-        .catch(() => undefined);
+      const models = await createApi({ getClient: () => client }).models();
+      this.setContextLimits(models);
     } catch {
       /* not connected */
     }

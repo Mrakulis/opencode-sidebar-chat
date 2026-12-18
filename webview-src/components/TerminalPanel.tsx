@@ -41,7 +41,7 @@ export function TerminalPanel({ onClose, cwd, refreshTick = 0 }: Props) {
    * that is not on screen would otherwise lose whatever arrived while it was
    * hidden; buffering and replaying on switch keeps tabs honest.
    */
-  const buffersRef = useRef<Map<string, string>>(new Map());
+  const buffersRef = useRef<Map<string, string[]>>(new Map());
   const MAX_BUFFER = 200_000;
 
   /** Decode a host frame: plain text, or `\0b64:...` for raw bytes. */
@@ -106,8 +106,18 @@ export function TerminalPanel({ onClose, cwd, refreshTick = 0 }: Props) {
       else setError(undefined);
       const buffered = buffersRef.current.get(ptyID);
       // Replay only after clear(); clicking the active tab or refreshing the
-      // list would otherwise print the whole buffer a second time.
-      if (switched && buffered && buffered.length > 0) term.write(decode(buffered));
+      // list would otherwise print the whole buffer a second time. Decode each
+      // original frame separately: the buffer mixes plain text and `\0b64:`
+      // binary frames, and one bad frame must not blank the rest.
+      if (switched && buffered && buffered.length > 0) {
+        for (const frame of buffered) {
+          try {
+            term.write(decode(frame));
+          } catch {
+            /* skip a corrupted frame rather than losing the whole history */
+          }
+        }
+      }
       fitRef.current?.fit();
     },
     [ensureTerm],
@@ -146,13 +156,22 @@ export function TerminalPanel({ onClose, cwd, refreshTick = 0 }: Props) {
   useEffect(() => {
     return rpc.onPush((msg) => {
       if (msg.type === "ptyData") {
-        const next = (buffersRef.current.get(msg.ptyID) ?? "") + msg.data;
-        buffersRef.current.set(
-          msg.ptyID,
-          next.length > MAX_BUFFER ? next.slice(-MAX_BUFFER) : next,
-        );
+        const frames = buffersRef.current.get(msg.ptyID) ?? [];
+        frames.push(msg.data);
+        let total = frames.reduce((n, f) => n + f.length, 0);
+        while (total > MAX_BUFFER && frames.length > 1) {
+          total -= frames.shift()?.length ?? 0;
+        }
+        if (total > MAX_BUFFER && frames.length === 1) {
+          frames[0] = (frames[0] ?? "").slice(-MAX_BUFFER);
+        }
+        buffersRef.current.set(msg.ptyID, frames);
         if (msg.ptyID !== activeRef.current) return;
-        termRef.current?.write(decode(msg.data));
+        try {
+          termRef.current?.write(decode(msg.data));
+        } catch {
+          /* ignore a malformed binary frame */
+        }
         return;
       }
       if (msg.type === "ptyExit") {

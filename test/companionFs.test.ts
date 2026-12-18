@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
-import type { ListenConfig } from "../src/listenConfig";
 
 /**
  * Contract test for the companion's file workspace routes. Like
@@ -24,15 +23,6 @@ const silentLog: CompanionLogger = {
   debug: () => {},
   error: () => {},
 };
-
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 let server: CompanionServer;
 let url = "";
@@ -55,23 +45,25 @@ function write(body: unknown): Promise<Response> {
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-fs-"));
-  const port = await freePort();
-  server = new CompanionServer({
-    log: silentLog,
-    discoverEndpoint: async () => undefined,
-    endpointHeaders: () => ({}),
-    hostVersion: "1.4.0",
+  const started = await startOwned({
+    configFor: (port) => ({
+      enabled: true,
+      hostname: "127.0.0.1",
+      port,
+      username: USER,
+      password: PASS,
+      cors: [],
+    }),
+    serverFor: () =>
+      new CompanionServer({
+        log: silentLog,
+        discoverEndpoint: async () => undefined,
+        endpointHeaders: () => ({}),
+        hostVersion: "1.4.0",
+      }),
   });
-  const cfg: ListenConfig = {
-    enabled: true,
-    hostname: "127.0.0.1",
-    port,
-    username: USER,
-    password: PASS,
-    cors: [],
-  };
-  await server.start(cfg);
-  url = `http://127.0.0.1:${port}`;
+  server = started.server;
+  url = started.url;
 });
 
 after(async () => {
@@ -356,6 +348,40 @@ describe("companion fs capability flags", () => {
     assert.equal(body.fsWrite, true);
     assert.equal(body.fsRename, true);
     assert.equal(body.fsDelete, true);
+  });
+});
+
+describe("companion fs/mkdir", () => {
+  function mkdir(body: unknown): Promise<Response> {
+    return api("/opencode2/fs/mkdir", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  it("creates a folder and reports existed:false", async () => {
+    const target = path.join(dir, "made", "nested");
+    const res = await mkdir({ path: target });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.equal(body.ok, true);
+    assert.equal(body.existed, false);
+    assert.equal(fs.statSync(target).isDirectory(), true);
+  });
+
+  it("reports existed:true for an existing folder", async () => {
+    const target = path.join(dir, "already");
+    fs.mkdirSync(target, { recursive: true });
+    const res = await mkdir({ path: target });
+    assert.equal(res.status, 200);
+    assert.equal(((await res.json()) as Record<string, unknown>).existed, true);
+  });
+
+  it("answers 409 when a file occupies the target", async () => {
+    const target = path.join(dir, "occupied");
+    fs.writeFileSync(target, "x");
+    const res = await mkdir({ path: target });
+    assert.equal(res.status, 409);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.equal(body.ok, false);
+    assert.match(String(body.error), /file already exists/);
   });
 });
 

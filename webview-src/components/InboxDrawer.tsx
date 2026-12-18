@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "../lib/rpc";
 import { Drawer } from "./Drawer";
 import { AttachmentChip } from "./AttachmentPreview";
@@ -30,16 +30,21 @@ export function InboxDrawer({
   const [items, setItems] = useState<InboxItem[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
   const [busyId, setBusyId] = useState<string | undefined>(undefined);
+  /** Only the newest load may apply, so a slow poll cannot resurrect a cancelled row. */
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const rows = await rpc.call<unknown>("inbox.list", { sessionID: sessionId });
+      if (seq !== loadSeqRef.current) return;
       // Only genuine user follow-ups (the inbox also carries server-internal
       // synthetic/compaction/move items). Normalization lives in lib/inbox so
       // the drawer, feed ghosts, and edit transaction cannot drift.
       setItems(toFollowUpItems(rows));
       setError(undefined);
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [sessionId]);

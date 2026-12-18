@@ -143,12 +143,16 @@ async function listAcrossLocations(
 ): Promise<Array<Record<string, unknown>>> {
   const out: Array<Record<string, unknown>> = [];
   const seen = new Set<string>();
-  for (const directory of directories) {
+  const results = await Promise.allSettled(
+    directories.map((directory) => fetchPage({ directory })),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") continue; // one bad location must not blank the others
     let rows: Array<Record<string, unknown>> = [];
     try {
-      rows = asRows<Record<string, unknown>>(await fetchPage({ directory }));
+      rows = asRows<Record<string, unknown>>(result.value);
     } catch {
-      continue; // one bad location must not blank the others
+      continue;
     }
     for (const row of rows) {
       const id = typeof row?.id === "string" ? row.id : undefined;
@@ -160,6 +164,20 @@ async function listAcrossLocations(
     }
   }
   return out;
+}
+
+/** Case-insensitive directory filter shared by sessionList and sessionSearch. */
+function filterByDirectory(data: SessionInfo[], directory?: string): SessionInfo[] {
+  const root = directory ? path.normalize(directory).toLowerCase() : undefined;
+  if (!root) return data;
+  const sep = path.sep.toLowerCase();
+  const base = root.endsWith(sep) ? root : root + sep;
+  return data.filter((s) => {
+    const dir = s.location?.directory
+      ? path.normalize(s.location.directory).toLowerCase()
+      : undefined;
+    return dir !== undefined && (dir === root || dir.startsWith(base));
+  });
 }
 
 /** Row shape of model.list entries we rely on (SDK types drift around it). */
@@ -364,21 +382,10 @@ export function createApi({ getClient }: ApiAdapterDeps) {
       const res = await getClient().session.list(
         opts?.archived === undefined ? undefined : { archived: opts.archived },
       );
-      const root = directory ? path.normalize(directory).toLowerCase() : undefined;
       let data = asRows<SessionInfo>(res);
       if (opts?.archived === false) data = data.filter((s) => s.time?.archived === undefined);
       if (opts?.archived === true) data = data.filter((s) => s.time?.archived !== undefined);
-      if (root) {
-        const sep = path.sep.toLowerCase();
-        const base = root.endsWith(sep) ? root : root + sep;
-        data = data.filter((s) => {
-          const dir = s.location?.directory
-            ? path.normalize(s.location.directory).toLowerCase()
-            : undefined;
-          return dir !== undefined && (dir === root || dir.startsWith(base));
-        });
-      }
-      return data;
+      return filterByDirectory(data, directory);
     },
     /**
      * Server-side session search and pagination. `session.list` answers
@@ -395,17 +402,28 @@ export function createApi({ getClient }: ApiAdapterDeps) {
       order?: "asc" | "desc";
       archived?: boolean;
     }): Promise<{ sessions: SessionInfo[]; next?: string }> => {
-      const res = (await getClient().session.list({
-        ...(opts.directory ? { directory: opts.directory } : {}),
-        ...(opts.search ? { search: opts.search } : {}),
-        ...(opts.limit ? { limit: opts.limit } : {}),
-        ...(opts.cursor ? { cursor: opts.cursor } : {}),
-        ...(opts.order ? { order: opts.order } : {}),
-        ...(opts.archived === undefined ? {} : { archived: opts.archived }),
-      } as never)) as unknown;
+      const list = async (directory?: string): Promise<unknown> =>
+        (await getClient().session.list({
+          ...(directory ? { directory } : {}),
+          ...(opts.search ? { search: opts.search } : {}),
+          ...(opts.limit ? { limit: opts.limit } : {}),
+          ...(opts.cursor ? { cursor: opts.cursor } : {}),
+          ...(opts.order ? { order: opts.order } : {}),
+          ...(opts.archived === undefined ? {} : { archived: opts.archived }),
+        } as never)) as unknown;
+      let res = await list(opts.directory);
+      let sessions = asRows<SessionInfo>(res);
+      // The server's directory filter is case-sensitive; a scoped search that
+      // misses because of path spelling retries once without the scope, then
+      // applies the same local case-folded filter as sessionList.
+      if (opts.directory && sessions.length === 0) {
+        res = await list(undefined);
+        sessions = asRows<SessionInfo>(res);
+      }
+      if (opts.directory) sessions = filterByDirectory(sessions, opts.directory);
       const next = (res as { cursor?: { next?: unknown } } | null)?.cursor?.next;
       return {
-        sessions: asRows<SessionInfo>(res),
+        sessions,
         ...(typeof next === "string" && next.length > 0 ? { next } : {}),
       };
     },
@@ -893,13 +911,22 @@ export function createApi({ getClient }: ApiAdapterDeps) {
           // `image` and `decision` models arrive in the same list on a 2.2.0+
           // daemon and cannot answer a prompt, so the picker never offers them.
           .filter((m) => m.enabled !== false && isChatModel(m))
+          // Allowlist the picker fields: a model row can carry `settings`
+          // (with an apiKey), `headers` (e.g. Authorization) or `body`. The
+          // webview must never see a credential, so never spread the raw row.
           .map((m) => ({
-            ...m,
-            // normalize: downstream expects top-level `context` = limit.context
-            // and `id` consistent with ModelRef (modelID is canonical)
             id: (m as unknown as { modelID?: string }).modelID ?? m.id,
+            modelID: (m as unknown as { modelID?: string }).modelID ?? m.id,
+            providerID: m.providerID,
+            name: m.name,
+            ...(m.family !== undefined ? { family: m.family } : {}),
+            ...(m.variants !== undefined ? { variants: m.variants } : {}),
+            ...(m.cost !== undefined ? { cost: m.cost } : {}),
+            ...(m.type !== undefined ? { type: m.type } : {}),
+            enabled: m.enabled !== false,
+            // normalize: downstream expects top-level `context` = limit.context
             context: m.limit?.context ?? 0,
-          })) as Array<ModelInfo & { context: number }>
+          })) as unknown as Array<ModelInfo & { context: number }>
       );
     },
     speechModels: async () => {

@@ -65,7 +65,7 @@ export function mergeShellRows(
   const kept: ShellRow[] = [];
   for (const row of known) {
     if (typeof row.id !== "string" || liveIDs.has(row.id)) continue;
-    if (isShellRunning(row)) vanished.push(row.id);
+    if (!row.gone && isShellRunning(row)) vanished.push(row.id);
     kept.push({ ...row, gone: true });
   }
   // Live rows keep the server's order; finished ones sit after them, which is
@@ -115,7 +115,7 @@ export function shellAge(started: number | undefined, now: number): string {
 
 /** True while any row is still running, which is when polling is worth it. */
 export function anyRunning(rows: ShellRow[]): boolean {
-  return rows.some(isShellRunning);
+  return rows.some((row) => row.gone !== true && isShellRunning(row));
 }
 
 /**

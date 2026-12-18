@@ -59,9 +59,10 @@ export function updatePolicyConfigDirs(
     if (value.startsWith("~/") || value.startsWith("~\\")) return path.join(home, value.slice(2));
     return value;
   };
-  const out: string[] = [];
   const override = env.OPENCODE_CONFIG_DIR?.trim();
-  if (override) out.push(expand(override));
+  // The override replaces the XDG config directory entirely, as upstream does.
+  if (override) return [expand(override)];
+  const out: string[] = [];
   const hostBase = env.HOST_XDG_CONFIG_HOME?.trim();
   if (sandboxed && hostBase) out.push(path.join(hostBase, "opencode"));
   const base = env.XDG_CONFIG_HOME?.trim();
@@ -142,7 +143,9 @@ export function decodeUpdatePolicy(text: string): UpdatePolicy | undefined {
  * The last document that states one wins, which is upstream's `findLast`. An
  * absent file is undefined text; a file with no policy is undefined too.
  */
-export function resolveUpdatePolicy(texts: readonly (string | undefined)[]): UpdatePolicy | undefined {
+export function resolveUpdatePolicy(
+  texts: readonly (string | undefined)[],
+): UpdatePolicy | undefined {
   for (let i = texts.length - 1; i >= 0; i--) {
     const text = texts[i];
     if (typeof text !== "string") continue;

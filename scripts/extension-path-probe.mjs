@@ -10,7 +10,7 @@
  */
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import path from "node:path";
@@ -84,6 +84,11 @@ await client.session.remove({ sessionID: sA.id }).catch(() => {});
 
 // ---- B. permission ask path (force an ask via a temp workspace config) ------
 const outside = mkdtempSync(join(tmpdir(), "oc2-askscope-"));
+process.on("exit", () => {
+  try {
+    rmSync(outside, { recursive: true, force: true });
+  } catch {}
+});
 writeFileSync(
   join(outside, "opencode.jsonc"),
   JSON.stringify(

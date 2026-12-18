@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import net from "node:net";
 import { after, before, describe, it } from "node:test";
+import { startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
 import { parseGoUsageForce } from "../src/companionUsageRoute";
 import type { GoUsageState } from "../src/protocol";
-import type { ListenConfig } from "../src/listenConfig";
 
 /**
  * Contract test for the companion's Go usage route (`GET /opencode2/usage/go`).
@@ -43,15 +42,6 @@ const OK_STATE: GoUsageState = {
 let calls: { force: boolean }[] = [];
 let nextState: GoUsageState | (() => GoUsageState) = OK_STATE;
 
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
-
 let server: CompanionServer;
 let url = "";
 
@@ -63,27 +53,29 @@ function api(pathname: string, init: RequestInit = {}): Promise<Response> {
 }
 
 before(async () => {
-  const port = await freePort();
-  server = new CompanionServer({
-    log: silentLog,
-    discoverEndpoint: async () => undefined,
-    endpointHeaders: () => ({}),
-    hostVersion: "1.11.0",
-    readGoUsage: async (deps) => {
-      calls.push({ force: deps.force });
-      return typeof nextState === "function" ? nextState() : nextState;
-    },
+  const started = await startOwned({
+    configFor: (port) => ({
+      enabled: true,
+      hostname: "127.0.0.1",
+      port,
+      username: USER,
+      password: PASS,
+      cors: [],
+    }),
+    serverFor: () =>
+      new CompanionServer({
+        log: silentLog,
+        discoverEndpoint: async () => undefined,
+        endpointHeaders: () => ({}),
+        hostVersion: "1.11.0",
+        readGoUsage: async (deps) => {
+          calls.push({ force: deps.force });
+          return typeof nextState === "function" ? nextState() : nextState;
+        },
+      }),
   });
-  const cfg: ListenConfig = {
-    enabled: true,
-    hostname: "127.0.0.1",
-    port,
-    username: USER,
-    password: PASS,
-    cors: [],
-  };
-  await server.start(cfg);
-  url = `http://127.0.0.1:${port}`;
+  server = started.server;
+  url = started.url;
 });
 
 after(async () => {

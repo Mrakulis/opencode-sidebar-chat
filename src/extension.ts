@@ -190,8 +190,16 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
   ptyView = {
-    data: (id, d) => provider.postPtyData(id, d),
-    exit: (id, c) => provider.postPtyExit(id, c),
+    // Both surfaces can own a terminal: the sidebar and the editor panel each
+    // have their own webview, so output has to reach both.
+    data: (id, d) => {
+      provider.postPtyData(id, d);
+      panelProvider.postPtyData(id, d);
+    },
+    exit: (id, c) => {
+      provider.postPtyExit(id, c);
+      panelProvider.postPtyExit(id, c);
+    },
   };
   const autoCompact = new AutoCompactWatcher(controller, log);
   const autoTitle = new AutoTitleWatcher(controller, log);
@@ -401,7 +409,10 @@ export function activate(context: vscode.ExtensionContext): void {
         cwd: folder?.uri.fsPath,
       });
       terminal.show();
-      terminal.sendText(cli?.display ?? "opencode", true);
+      // Quote the path like the provider-auth handoff: sendText splits on
+      // spaces, so an unquoted display path (e.g. APPDATA with a space) breaks.
+      const bin = `"${(cli?.display ?? "opencode").replace(/"/g, '\\"')}"`;
+      terminal.sendText(bin, true);
     }),
     vscode.commands.registerCommand("opencode2.installCli", () =>
       installCli(log, {

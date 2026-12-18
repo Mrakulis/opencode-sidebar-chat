@@ -32,7 +32,7 @@ export function clipboardCommand(platform: NodeJS.Platform): ClipboardCommand | 
 
 /** Narrow view of a spawned clipboard tool; keeps this module testable. */
 export interface ClipboardChild {
-  on(event: "error", listener: (error: unknown) => void): unknown;
+  on(event: "error" | "spawn", listener: (...args: never[]) => void): unknown;
   stdin?: { end(data: string): void } | null;
 }
 
@@ -43,31 +43,50 @@ export interface ClipboardDeps {
 }
 
 /**
- * Write `text` to the clipboard. Returns false when nothing could be started —
- * the caller logs it, because a silent no-op would look like the copy worked.
+ * Write `text` to the clipboard. Resolves false when the tool could not be
+ * started (spawn returns a child even for a missing program; ENOENT arrives on
+ * the error event), so a silent no-op never reads as "copied".
  */
-export function copyToClipboard(text: string, deps: ClipboardDeps): boolean {
+export function copyToClipboard(text: string, deps: ClipboardDeps): Promise<boolean> {
   const platform = deps.platform ?? process.platform;
   const command = clipboardCommand(platform);
   if (!command) {
     deps.log?.error(`clipboard copy is not supported on ${platform}`);
-    return false;
+    return Promise.resolve(false);
   }
-  try {
-    const child = deps.spawn(command.program, command.args, {
-      stdio: ["pipe", "ignore", "ignore"],
-      windowsHide: true,
-    });
-    child.on("error", (error) => {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    let child: ClipboardChild;
+    try {
+      child = deps.spawn(command.program, command.args, {
+        stdio: ["pipe", "ignore", "ignore"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      deps.log?.error("clipboard copy threw", error);
+      finish(false);
+      return;
+    }
+    child.on("error", (...args: never[]) => {
       deps.log?.error(
         `clipboard copy failed — is '${command.program}' available on this machine?`,
-        error,
+        args[0],
       );
+      finish(false);
     });
-    child.stdin?.end(text);
-    return true;
-  } catch (error) {
-    deps.log?.error("clipboard copy threw", error);
-    return false;
-  }
+    child.on("spawn", () => {
+      try {
+        child.stdin?.end(text);
+        finish(true);
+      } catch (error) {
+        deps.log?.error("clipboard copy threw", error);
+        finish(false);
+      }
+    });
+  });
 }

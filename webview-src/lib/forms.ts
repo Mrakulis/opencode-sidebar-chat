@@ -82,7 +82,9 @@ export function isVisible(field: WireFormField, answers: FormAnswers): boolean {
   const when = field.when;
   if (!when || when.length === 0) return true;
   return when.every((c) => {
-    const equal = conditionMatches(answers[c.key], c.value);
+    const actual = answers[c.key];
+    if (actual === undefined) return false; // unanswered is false for eq and neq
+    const equal = conditionMatches(actual, c.value);
     return c.op === "neq" ? !equal : equal;
   });
 }

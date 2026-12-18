@@ -59,20 +59,23 @@ export async function readConfigForMerge(read: () => Promise<string>): Promise<s
 export function pickConfigPath(
   docs: ConfigDocumentRef[],
   scope: ConfigScope,
-  workspace: string | undefined,
+  workspace: string | readonly string[] | undefined,
   home: string,
 ): { path: string; existing: boolean } {
   const known = docs.filter((d) => typeof d.path === "string" && d.path.length > 0);
+  const workspaces = typeof workspace === "string" ? [workspace] : (workspace ?? []);
+  const insideAny = (file: string): boolean => workspaces.some((dir) => isInside(file, dir));
 
-  if (scope === "project" && workspace) {
+  if (scope === "project" && workspaces.length > 0) {
     const inside = known
-      .filter((d) => isInside(d.path, workspace))
+      .filter((d) => insideAny(d.path))
       .sort((a, b) => b.path.length - a.path.length);
     if (inside[0]) return { path: inside[0].path, existing: true };
-    return { path: path.join(workspace, ".opencode", "opencode.json"), existing: false };
+    return { path: path.join(workspaces[0]!, ".opencode", "opencode.json"), existing: false };
   }
 
-  const outside = known.filter((d) => !workspace || !isInside(d.path, workspace));
+  // A folder in a multi-root window is still a project config, not global.
+  const outside = known.filter((d) => !insideAny(d.path));
   const preferred = outside.find((d) => /opencode\.jsonc?$/i.test(d.path)) ?? outside[0];
   if (preferred) return { path: preferred.path, existing: true };
   return { path: path.join(home, ".config", "opencode", "opencode.json"), existing: false };

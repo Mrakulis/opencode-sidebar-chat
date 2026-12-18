@@ -40,6 +40,11 @@ const root = path.resolve(import.meta.dirname ?? ".", "..");
 const hostBundle = path.join(root, "dist", "companion.js");
 const bootBundle = path.join(root, "dist", "companionBoot.js");
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-autostart-probe-"));
+process.on("exit", () => {
+  try {
+    fs.rmSync(base, { recursive: true, force: true });
+  } catch {}
+});
 
 function fail(message) {
   console.error(`FAIL: ${message}`);

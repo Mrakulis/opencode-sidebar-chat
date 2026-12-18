@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- **Companion security and file safety.** The public tunnel now refuses to attach without a companion password, and deleting a filesystem root through `..` or equivalent paths is rejected on every platform. Oversized uploads answer a proper "too large" error instead of resetting the connection, aborted uploads no longer leak upstream requests, and stalled terminal streams end instead of buffering indefinitely.
+- **Chat and composer reliability.** Sending a prompt that fails now restores your text and attachments, switching subagents no longer shows the previous one's output, retry notices stay with their session, diff previews include content lines that look like patch headers, and streaming long conversations no longer gets slower with transcript length. Unanswered questions stay unanswered for "not equal" conditions, required fields cannot be bypassed with Enter, and "Load more" search results no longer mix old queries.
+- **Terminal, drawer and panel fixes.** Voice calls can be ended from the page and cancelled by closing the panel, editor-panel terminals show their output again, mixed binary/text terminal history replays correctly, finished shell rows stop polling, instructions drafts survive reloads, and failed provider settings no longer leave an empty editor or permanent loading state.
+- **Models, worktrees, summaries and artifacts.** New sessions created from the Worktrees drawer go through the same validated model selection as the main button, model pickers no longer carry provider credentials, JS-only artifacts preview as "no HTML" instead of source, saved MCP edits preserve auth and header settings, environment variable saves ask before replacing the set, secret removal asks for confirmation, and sessions search matches folder paths case-insensitively.
+- **Companion host, tray and updates.** The tray's Copy phone URL works after a late network address appears, the companion log rotates instead of growing without limit, npm-owned CLI repair works on standard POSIX and Windows layouts, an explicit config directory replaces the default update policy, and replacing the CLI no longer risks losing the working binary.
+
 ## [1.26.0] - 2026-12-18
 
 ### Added

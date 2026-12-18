@@ -36,15 +36,9 @@ export function parseHunks(patch: string): Hunk[] {
     }
     if (!current) continue; // preamble (Index:/===/---/+++) — ignored
     if (row.startsWith("\\")) continue; // "\ No newline at end of file"
-    if (
-      row.startsWith("diff ") ||
-      row.startsWith("Index:") ||
-      row.startsWith("===") ||
-      row.startsWith("--- ") ||
-      row.startsWith("+++ ")
-    ) {
-      continue;
-    }
+    // Inside a hunk, `--- ` / `+++ ` / `diff ` are content (a removed line can
+    // start `-- `, an added line `++ `). Preamble skipping only happens before
+    // the first `@@` via the `!current` branch above.
     const kind = row[0];
     if (kind === " " || kind === "-" || kind === "+") {
       current.lines.push({ kind, text: row.slice(1) });

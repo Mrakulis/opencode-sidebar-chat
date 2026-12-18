@@ -695,6 +695,7 @@ export class OpenCodeController implements vscode.Disposable {
           ? OpenCode.make({ baseUrl: explicitUrl, headers })
           : OpenCode.make({ baseUrl: explicitUrl }),
         explicitUrl,
+        headers,
       );
     }
 
@@ -888,13 +889,13 @@ export class OpenCodeController implements vscode.Disposable {
 
   private makeFor(endpoint: Endpoint): OpenCodeClient {
     const headers = Service.headers(endpoint);
-    this.activeHeaders = headers;
     return this.track(
       OpenCode.make({
         baseUrl: endpoint.url,
         headers,
       }),
       endpoint.url,
+      headers,
     );
   }
 
@@ -1044,8 +1045,16 @@ export class OpenCodeController implements vscode.Disposable {
     return Service.headers(discovered);
   }
 
-  private track(client: OpenCodeClient, url: string): OpenCodeClient {
+  private track(
+    client: OpenCodeClient,
+    url: string,
+    headers?: Record<string, string>,
+  ): OpenCodeClient {
     this.activeBaseUrl = url;
+    // Always replace (and clear) the active headers together with the client,
+    // so a hand-rolled request or raw probe never carries one host's password
+    // to another.
+    this.activeHeaders = headers;
     return client;
   }
 

@@ -13,16 +13,16 @@ This file covers architecture, build, packaging, pruning, and verification. User
 
 ## Repository layout
 
-| Path | Role |
-| --- | --- |
-| `src/` | Extension host code, companion server, adapter, and protocol |
-| `webview-src/` | React webview source, styles, and pure helpers |
-| `resources/` | Extension icons, tray icons, and the voice page |
-| `test/` | Unit and component tests (`node:test` with `tsx`) |
-| `scripts/` | Build, packaging, audit, release, and live probe tooling |
-| `dist/` | Generated extension and companion bundles (ignored, never edit) |
+| Path             | Role                                                             |
+| ---------------- | ---------------------------------------------------------------- |
+| `src/`           | Extension host code, companion server, adapter, and protocol     |
+| `webview-src/`   | React webview source, styles, and pure helpers                   |
+| `resources/`     | Extension icons, tray icons, and the voice page                  |
+| `test/`          | Unit and component tests (`node:test` with `tsx`)                |
+| `scripts/`       | Build, packaging, audit, release, and live probe tooling         |
+| `dist/`          | Generated extension and companion bundles (ignored, never edit)  |
 | `media/webview/` | Generated webview JS/CSS and copied assets (ignored, never edit) |
-| `vsix/` | Local packaged extension artifacts (ignored) |
+| `vsix/`          | Local packaged extension artifacts (ignored)                     |
 
 ## Build
 
@@ -69,7 +69,7 @@ Run the relevant gate before committing:
 
 - `npm run typecheck`: all three TypeScript projects
 - `npm test`: unit and component tests through `node --env-file=tsx.env --import tsx --test`
-- `npm run build`: both esbuild targets
+- `npm run build`: all four esbuild bundles (`dist/extension.js`, `dist/companion.js`, `dist/companionBoot.js`, and the webview `media/webview/main.js` + `main.css`)
 - `npm run audit`: consistency checks for the RPC surface, CSS classes, settings, commands, theme tokens, and public changelog wording. If the local internal changelog is absent, the changelog version parity check is skipped cleanly.
 - `npm run format`: Prettier
 

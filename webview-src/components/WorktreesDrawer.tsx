@@ -14,12 +14,12 @@ interface WorktreeRow {
 export function WorktreesDrawer({
   onClose,
   refreshTick = 0,
-  onOpenSession,
+  onNewSession,
 }: {
   onClose(): void;
   refreshTick?: number;
-  /** Create/select a session in a worktree directory. */
-  onOpenSession?(sessionID: string): void;
+  /** App's validated new-session path: resolves model + canonical directory. */
+  onNewSession?(directory: string): Promise<string | undefined>;
 }) {
   const [scope, setScope] = useState<string | undefined>(undefined);
   const [rows, setRows] = useState<WorktreeRow[]>([]);
@@ -215,11 +215,8 @@ export function WorktreesDrawer({
     setBusy(true);
     setError(undefined);
     try {
-      const created = await rpc.call<{ id?: string }>("session.create", { directory });
-      if (created?.id) {
-        onOpenSession?.(created.id);
-        onClose();
-      }
+      const created = await onNewSession?.(directory);
+      if (created) onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -57,7 +57,10 @@ function request(
 
 function deps(
   state: ReturnType<typeof createVoiceState>,
-  forward: VoiceRouteDeps["forward"] = async () => ({ status: 200, body: { data: { text: "ok" } } }),
+  forward: VoiceRouteDeps["forward"] = async () => ({
+    status: 200,
+    body: { data: { text: "ok" } },
+  }),
 ): VoiceRouteDeps {
   return {
     password: PASSWORD,
@@ -122,7 +125,10 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "session",
-      request("POST", dictate, { model: "gpt-realtime", transport: { type: "webrtc", sdp: "v=0" } }) as unknown as http.IncomingMessage,
+      request("POST", dictate, {
+        model: "gpt-realtime",
+        transport: { type: "webrtc", sdp: "v=0" },
+      }) as unknown as http.IncomingMessage,
       res2.res,
       () => {},
     );
@@ -143,7 +149,11 @@ describe("dictation routes", () => {
       }),
       "dictate-transcribe",
       request("POST", token, {
-        audio: { data: Buffer.from("abc").toString("base64"), mime: "audio/webm", name: "rec.webm" },
+        audio: {
+          data: Buffer.from("abc").toString("base64"),
+          mime: "audio/webm",
+          name: "rec.webm",
+        },
       }) as unknown as http.IncomingMessage,
       res.res,
       () => {},
@@ -156,7 +166,13 @@ describe("dictation routes", () => {
       audio: { data: Buffer.from("abc").toString("base64"), mime: "audio/webm", name: "rec.webm" },
     });
     assert.deepEqual(state.queue, [
-      { kind: "transcript", role: "user", text: "hello dictation", raw: true, at: state.queue[0]?.at },
+      {
+        kind: "transcript",
+        role: "user",
+        text: "hello dictation",
+        raw: true,
+        at: state.queue[0]?.at,
+      },
     ]);
   });
 
@@ -195,7 +211,9 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", token, { audio: { data: "YWJj", mime: "image/png" } }) as unknown as http.IncomingMessage,
+      request("POST", token, {
+        audio: { data: "YWJj", mime: "image/png" },
+      }) as unknown as http.IncomingMessage,
       badMime.res,
       () => {},
     );
@@ -205,7 +223,9 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", token, { audio: { data: "!!!", mime: "audio/webm" } }) as unknown as http.IncomingMessage,
+      request("POST", token, {
+        audio: { data: "!!!", mime: "audio/webm" },
+      }) as unknown as http.IncomingMessage,
       badBase64.res,
       () => {},
     );
@@ -215,7 +235,12 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", token, { audio: { data: "YWJj", mime: "audio/webm" } }, "http://evil.test") as unknown as http.IncomingMessage,
+      request(
+        "POST",
+        token,
+        { audio: { data: "YWJj", mime: "audio/webm" } },
+        "http://evil.test",
+      ) as unknown as http.IncomingMessage,
       crossOrigin.res,
       () => {},
     );
@@ -225,19 +250,24 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", "garbage.token.value", { audio: { data: "YWJj", mime: "audio/webm" } }) as unknown as http.IncomingMessage,
+      request("POST", "garbage.token.value", {
+        audio: { data: "YWJj", mime: "audio/webm" },
+      }) as unknown as http.IncomingMessage,
       expired.res,
       () => {},
     );
     assert.equal(expired.result().status, 401);
 
     const dict = state.dictations.get(token);
-    if (dict) dict.expiresAt = 0;
+    assert.ok(dict, "the token must still be unconsumed so expiry is exercised");
+    dict.expiresAt = 0;
     const expiredConfig = mockResponse();
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", token, { audio: { data: "YWJj", mime: "audio/webm" } }) as unknown as http.IncomingMessage,
+      request("POST", token, {
+        audio: { data: "YWJj", mime: "audio/webm" },
+      }) as unknown as http.IncomingMessage,
       expiredConfig.res,
       () => {},
     );
@@ -247,7 +277,9 @@ describe("dictation routes", () => {
     await serveVoiceRoute(
       deps(state),
       "dictate-transcribe",
-      request("POST", token, { audio: { data: "a".repeat(12 * 1024 * 1024 + 1), mime: "audio/webm" } }) as unknown as http.IncomingMessage,
+      request("POST", token, {
+        audio: { data: "a".repeat(12 * 1024 * 1024 + 1), mime: "audio/webm" },
+      }) as unknown as http.IncomingMessage,
       big.res,
       () => {},
     );

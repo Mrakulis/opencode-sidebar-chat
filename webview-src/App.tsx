@@ -684,6 +684,18 @@ export function App() {
       setNotice(error instanceof Error ? error.message : "The voice session could not be opened.");
     }
   }, [setNotice]);
+  // Closing the webview drops the only place a voice/dictation page could
+  // report back; cancel the host watch instead of leaving it "already open".
+  useEffect(() => {
+    const cancelVoice = (): void => {
+      void rpc.call("voice.cancel").catch(() => undefined);
+    };
+    window.addEventListener("pagehide", cancelVoice);
+    return () => {
+      window.removeEventListener("pagehide", cancelVoice);
+      cancelVoice();
+    };
+  }, []);
   /** One audio element for read-aloud replies; a new one stops the old. */
   const speakAudioRef = useRef<HTMLAudioElement | null>(null);
   const speakSeqRef = useRef(0);
@@ -700,9 +712,7 @@ export function App() {
           await audio.play();
         } catch (error) {
           if (seq !== speakSeqRef.current) return;
-          setNotice(
-            error instanceof Error ? error.message : "The reply could not be read aloud.",
-          );
+          setNotice(error instanceof Error ? error.message : "The reply could not be read aloud.");
         }
       })();
     },
@@ -1173,6 +1183,7 @@ export function App() {
       // reads the full permission list and activeForms filters forms by id.
       // Clearing either here hides cards for sessions still waiting on us.
       setRetryPending(false);
+      setRetryInfo(undefined);
       if (lastFailedPromptRef.current && lastFailedPromptRef.current.sessionID !== id) {
         lastFailedPromptRef.current = undefined;
       }
@@ -3106,7 +3117,7 @@ export function App() {
           <WorktreesDrawer
             refreshTick={ticks.worktree}
             onClose={() => setWorktreesOpen(false)}
-            onOpenSession={(id) => void selectSession(id)}
+            onNewSession={(directory) => newSession(directory)}
           />
         )}
         {timelineOpen && (
@@ -3240,10 +3251,12 @@ export function App() {
         catalogTick={ticks.slash}
         builtins={slashBuiltins}
         onSend={(t, files, delivery, mentions) => {
-          // Surface transport/API send failures instead of swallowing them.
-          void sendMessage(t, files, delivery, mentions).catch((e: unknown) =>
-            setNotice(`Send failed: ${errorMessage(e)}`),
-          );
+          // Surface transport/API send failures instead of swallowing them,
+          // and reject so the Composer restores the draft and attachments.
+          return sendMessage(t, files, delivery, mentions).catch((e: unknown) => {
+            setNotice(`Send failed: ${errorMessage(e)}`);
+            throw e;
+          });
         }}
         onSendNext={
           !busy && firstQueuedFollowUp(queuedItems)
@@ -3403,9 +3416,7 @@ export function App() {
           onClose={() => setAssetsOpen(false)}
         />
       )}
-      {speechOpen && (
-        <SpeechDrawer sessionID={activeId} onClose={() => setSpeechOpen(false)} />
-      )}
+      {speechOpen && <SpeechDrawer sessionID={activeId} onClose={() => setSpeechOpen(false)} />}
       {schedulesOpen && (
         <SchedulesDrawer sessionID={activeId} onClose={() => setSchedulesOpen(false)} />
       )}

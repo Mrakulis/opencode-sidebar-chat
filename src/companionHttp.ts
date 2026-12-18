@@ -44,7 +44,9 @@ export function readJsonBody(req: http.IncomingMessage, limit = 64 * 1024): Prom
       size += chunk.length;
       if (size > limit) {
         fail(new BodyTooLargeError());
-        req.destroy();
+        // Discard the rest instead of destroying the socket: the caller still
+        // has to write its 413 answer.
+        req.resume();
         return;
       }
       chunks.push(chunk);
@@ -247,17 +249,22 @@ export async function statOrUndefined(target: string): Promise<fs.Stats | undefi
  * stops reading while keeping the socket open, would otherwise leave the
  * stream awaiting a drain that never comes and never reach its idle cap.
  */
-export async function waitForDrain(res: http.ServerResponse, timeoutMs = 30_000): Promise<void> {
-  await new Promise<void>((resolve) => {
+export async function waitForDrain(res: http.ServerResponse, timeoutMs = 30_000): Promise<boolean> {
+  return await new Promise<boolean>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const done = (): void => {
+    let settled = false;
+    const done = (drained: boolean): void => {
+      if (settled) return;
+      settled = true;
       if (timer !== undefined) clearTimeout(timer);
-      res.off("drain", done);
-      res.off("close", done);
-      resolve();
+      res.off("drain", onDrain);
+      res.off("close", onClose);
+      resolve(drained);
     };
-    timer = setTimeout(done, timeoutMs);
-    res.once("drain", done);
-    res.once("close", done);
+    const onDrain = (): void => done(true);
+    const onClose = (): void => done(false);
+    timer = setTimeout(() => done(false), timeoutMs);
+    res.once("drain", onDrain);
+    res.once("close", onClose);
   });
 }

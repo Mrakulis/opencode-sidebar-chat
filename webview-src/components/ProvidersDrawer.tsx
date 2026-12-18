@@ -185,11 +185,14 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
     if (tab !== "providers") return;
     if (route.kind !== "provider" && route.kind !== "models") return;
     if (settingsFor === route.id) return;
+    // After a failed load the error is shown; retrying again immediately would
+    // loop forever. Navigating away and back clears the error and retries.
+    if (error) return;
     void openSettings(route.id).catch(() => undefined);
     // openSettings is stable for this render pass; re-running on its identity
     // would refetch on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, route, settingsFor]);
+  }, [tab, route, settingsFor, error]);
 
   // A validation error belongs to the view that raised it; navigating away must
   // not carry the previous screen's complaint onto the next one.
@@ -562,8 +565,12 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
       setError(e instanceof Error ? e.message : String(e));
       if (settingsRetryCountRef.current < 1) {
         settingsRetryCountRef.current += 1;
-        setSettingsFor(undefined);
+        void openSettings(providerID);
+        return;
       }
+      // Two failures: stop owning the form so the gear cannot open an empty
+      // editor with a live Save, and hide the skeleton (the error is shown).
+      setSettingsFor(undefined);
     }
   };
 
@@ -1005,8 +1012,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
               className="search"
               placeholder="/v1/models (optional)"
               disabled={
-                !settingsDraft["discovery.format"] ||
-                settingsDraft["discovery.format"] === "clear"
+                !settingsDraft["discovery.format"] || settingsDraft["discovery.format"] === "clear"
               }
               value={settingsDraft["discovery.path"] ?? ""}
               onChange={(e) =>
@@ -1138,7 +1144,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
             </button>,
             `Back to ${p.name}`,
           )}
-          {settingsOwner !== p.id && (
+          {settingsOwner !== p.id && !error && (
             <SkeletonRows rows={3} label="Loading this provider's models" />
           )}
           {settingsOwner === p.id && settingsPath && (

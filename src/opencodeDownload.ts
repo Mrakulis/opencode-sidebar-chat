@@ -196,18 +196,30 @@ export function isUnderNpmGlobal(
   program: string,
   prefix: string | undefined,
   platform: NodeJS.Platform = process.platform,
+  extraPaths: readonly string[] = [],
 ): boolean {
   if (!prefix) return false;
   const normal = (value: string): string =>
     platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
-  const resolved = normal(program);
-  for (const name of [
-    path.join("@opencode", "cli"),
-    path.join("@opencode-ai", "cli"),
-  ]) {
-    const root = normal(path.join(prefix, "node_modules", name));
-    const relative = path.relative(root, resolved);
-    if (relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)) return true;
+  const candidates = [program, ...extraPaths]
+    .filter((value) => typeof value === "string" && path.isAbsolute(value))
+    .map(normal);
+  for (const name of [path.join("@opencode", "cli"), path.join("@opencode-ai", "cli")]) {
+    // POSIX npm prefixes put globals under `<prefix>/lib/node_modules`; Windows
+    // and older layouts use `<prefix>/node_modules` directly.
+    const roots = [
+      path.join(prefix, "node_modules", name),
+      path.join(prefix, "lib", "node_modules", name),
+    ];
+    for (const rootPath of roots) {
+      const root = normal(rootPath);
+      for (const resolved of candidates) {
+        const relative = path.relative(root, resolved);
+        if (relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+          return true;
+        }
+      }
+    }
   }
   return false;
 }
@@ -245,10 +257,35 @@ function placeBinary(source: string, destination: string, platform: NodeJS.Platf
   try {
     fs.renameSync(temp, destination);
   } catch {
-    // Windows refuses a rename onto a running image; removing first is the
-    // same operation the installer performs and still fails loudly if locked.
-    fs.rmSync(destination, { force: true });
-    fs.renameSync(temp, destination);
+    // Windows refuses a rename onto a running image. Rename the existing
+    // binary aside first, so a failed retry never leaves the user with no CLI.
+    const backup = `${destination}.${process.pid}.old`;
+    try {
+      fs.rmSync(backup, { force: true });
+      fs.renameSync(destination, backup);
+    } catch {
+      /* destination may be missing */
+    }
+    try {
+      fs.renameSync(temp, destination);
+      try {
+        fs.rmSync(backup, { force: true });
+      } catch {
+        /* best effort */
+      }
+    } catch (error) {
+      try {
+        if (fs.existsSync(backup)) fs.renameSync(backup, destination);
+      } catch {
+        /* keep the original error */
+      }
+      try {
+        fs.rmSync(temp, { force: true });
+      } catch {
+        /* best effort */
+      }
+      throw error;
+    }
   }
 }
 
@@ -293,9 +330,13 @@ export async function hostHasAvx2(
   }
   if (platform === "win32") {
     const command =
-      '(Add-Type -MemberDefinition \'[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);\' -Name Kernel32 -Namespace Win32 -PassThru)::IsProcessorFeaturePresent(40)';
+      "(Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);' -Name Kernel32 -Namespace Win32 -PassThru)::IsProcessorFeaturePresent(40)";
     for (const program of ["powershell.exe", "pwsh.exe"]) {
-      const result = await runner(program, ["-NoProfile", "-NonInteractive", "-Command", command], 15_000);
+      const result = await runner(
+        program,
+        ["-NoProfile", "-NonInteractive", "-Command", command],
+        15_000,
+      );
       if (!result.ok) continue;
       return /true/i.test(result.output ?? "");
     }
@@ -342,7 +383,10 @@ export async function installArtifactCli(
     musl,
   });
   if (!target) {
-    return { ok: false, detail: `no standalone build is published for ${platform}/${process.arch}` };
+    return {
+      ok: false,
+      detail: `no standalone build is published for ${platform}/${process.arch}`,
+    };
   }
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opencode2-download-"));
   const archive = path.join(directory, artifactFileName(target));
@@ -353,7 +397,8 @@ export async function installArtifactCli(
     );
     if (!download.ok) return { ok: false, detail: download.detail };
     const extract = await runner("tar", extractArgv(archive, directory, platform), 120_000);
-    if (!extract.ok) return { ok: false, detail: `could not unpack the download: ${extract.detail}` };
+    if (!extract.ok)
+      return { ok: false, detail: `could not unpack the download: ${extract.detail}` };
     const name = cliBinaryName(platform);
     const extracted = findCliBinary(directory, name);
     if (!extracted) return { ok: false, detail: `the download did not contain ${name}` };

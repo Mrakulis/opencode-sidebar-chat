@@ -125,6 +125,7 @@ console.log(`POST .../connect-token -> ${token.status} ${clip(token.body)}`);
 const ticket = token.body?.data?.ticket ?? token.body?.ticket;
 
 const wsBase = base.replace(/^http/, "ws");
+let upgraded = false;
 for (const url of [
   `${wsBase}/api/pty/${ptyID}/connect?ticket=${ticket}`,
   `${wsBase}/api/pty/${ptyID}/connect`,
@@ -162,6 +163,11 @@ for (const url of [
     };
   });
   console.log(`WS ${label} -> ${opened}`);
+  if (String(opened).startsWith("open")) upgraded = true;
+}
+if (!upgraded) {
+  console.error("FAIL: neither WebSocket upgrade attempt opened");
+  process.exitCode = 1;
 }
 
 const snapshot = await call("GET", `/api/experimental/persistent-pty/${ptyID}/snapshot`);

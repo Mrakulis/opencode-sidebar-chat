@@ -48,7 +48,7 @@ export function FormCard({
   };
 
   const submit = async (): Promise<void> => {
-    if (busy) return;
+    if (busy || missing.size > 0) return;
     setBusy(true);
     setError(undefined);
     try {

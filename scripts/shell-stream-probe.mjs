@@ -170,4 +170,6 @@ for (let i = 0; i < 12; i++) {
   );
   if (shell?.status && shell.status !== "running") break;
 }
+await client.session.remove({ sessionID: created.id }).catch(() => {});
+await client.session.remove({ sessionID: shellSession.id }).catch(() => {});
 process.exit(0);

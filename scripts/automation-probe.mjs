@@ -53,7 +53,12 @@ function resolveCli(name) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    candidates.push(...out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+    candidates.push(
+      ...out
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    );
   } catch {
     /* not on PATH */
   }
@@ -199,7 +204,7 @@ try {
   check("automation list route exists", automation.status === 200, `status ${automation.status}`);
   check(
     "automation list answers a data envelope",
-    Array.isArray(rowsOf(automation)),
+    automation.status === 200 && Array.isArray(automation.json?.data),
     JSON.stringify(automation.json)?.slice(0, 60),
   );
 
@@ -212,7 +217,11 @@ try {
 
   const session = await call("POST", "/api/session", { location: { directory: workspace } });
   const sessionID = session.json?.data?.id ?? session.json?.id;
-  check("session created for a prompt automation", typeof sessionID === "string", `status ${session.status}`);
+  check(
+    "session created for a prompt automation",
+    typeof sessionID === "string",
+    `status ${session.status}`,
+  );
 
   const created = await call("POST", "/api/experimental/automation", {
     directory: workspace,
@@ -221,7 +230,11 @@ try {
     action: { type: "prompt", prompt: "probe", to: { session: sessionID } },
   });
   const id = created.json?.data?.id ?? created.json?.id;
-  check("create answers 200 with an id", created.status === 200 && typeof id === "string", String(id));
+  check(
+    "create answers 200 with an id",
+    created.status === 200 && typeof id === "string",
+    String(id),
+  );
 
   if (typeof id === "string") {
     const list = await call(
@@ -231,9 +244,21 @@ try {
     const row = rowsOf(list).find((r) => r?.id === id);
     check("created automation is listed", Boolean(row));
     if (row) {
-      check("row carries the trigger shape we map", row.trigger?.type === "every", JSON.stringify(row.trigger));
-      check("row carries name and status", typeof row.name === "string" && typeof row.status === "string", `${row.name}/${row.status}`);
-      check("row carries runCount (not surfaced)", typeof row.runCount === "number", String(row.runCount));
+      check(
+        "row carries the trigger shape we map",
+        row.trigger?.type === "every",
+        JSON.stringify(row.trigger),
+      );
+      check(
+        "row carries name and status",
+        typeof row.name === "string" && typeof row.status === "string",
+        `${row.name}/${row.status}`,
+      );
+      check(
+        "row carries runCount (not surfaced)",
+        typeof row.runCount === "number",
+        String(row.runCount),
+      );
       check(
         "row has no schedule-era keys",
         row.when === undefined && row.lastFiredAt === undefined,
@@ -242,9 +267,13 @@ try {
     }
 
     if (String(info.version ?? "").localeCompare("2.6.0", undefined, { numeric: true }) >= 0) {
-      const renamed = await call("PATCH", `/api/experimental/automation/${encodeURIComponent(id)}`, {
-        name: "probe automation renamed",
-      });
+      const renamed = await call(
+        "PATCH",
+        `/api/experimental/automation/${encodeURIComponent(id)}`,
+        {
+          name: "probe automation renamed",
+        },
+      );
       check("PATCH name answers 200", renamed.status === 200, `status ${renamed.status}`);
       const afterRename = await call(
         "GET",
@@ -268,16 +297,25 @@ try {
       );
     }
 
-    const paused = await call("POST", `/api/experimental/automation/${encodeURIComponent(id)}/pause`);
+    const paused = await call(
+      "POST",
+      `/api/experimental/automation/${encodeURIComponent(id)}/pause`,
+    );
     check("pause answers 200", paused.status === 200, `status ${paused.status}`);
-    const resumed = await call("POST", `/api/experimental/automation/${encodeURIComponent(id)}/resume`);
+    const resumed = await call(
+      "POST",
+      `/api/experimental/automation/${encodeURIComponent(id)}/resume`,
+    );
     check("resume answers 200", resumed.status === 200, `status ${resumed.status}`);
 
     const removed = await call("DELETE", `/api/experimental/automation/${encodeURIComponent(id)}`);
     // 204 with an empty body: the case that must not read as a refusal.
     check("delete answers 204", removed.status === 204, `status ${removed.status}`);
     const after = await call("GET", "/api/experimental/automation");
-    check("deleted automation is gone", rowsOf(after).every((r) => r?.id !== id));
+    check(
+      "deleted automation is gone",
+      rowsOf(after).every((r) => r?.id !== id),
+    );
   }
 } catch (error) {
   console.error(`probe error: ${error instanceof Error ? error.message : String(error)}`);

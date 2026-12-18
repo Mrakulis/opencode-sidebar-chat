@@ -1,6 +1,7 @@
 import {
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -524,7 +525,9 @@ export function Feed({
     const onKeyDown = (event: KeyboardEvent): void => {
       // ArrowUp/Home/PageUp inside a text field move the caret, not the feed.
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']"))
+      if (
+        target?.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")
+      )
         return;
       if (
         event.key === "PageUp" ||
@@ -1645,6 +1648,18 @@ function handleFileClick(e: React.MouseEvent) {
   }
 }
 
+const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return (
+    <div
+      className="md"
+      dir="auto"
+      onClick={handleFileClick}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+});
+
 function Part(props: {
   part: MessagePartText | MessagePartReasoning | MessagePartTool;
   busy: boolean;
@@ -1681,14 +1696,7 @@ function Part(props: {
     onOpenSubagents?: (sessionID?: string) => void;
   };
   if (part.type === "text") {
-    return (
-      <div
-        className="md"
-        dir="auto"
-        onClick={handleFileClick}
-        dangerouslySetInnerHTML={{ __html: renderMarkdown(part.text) }}
-      />
-    );
+    return <MarkdownText text={part.text} />;
   }
   if (part.type === "reasoning") {
     if (showReasoning === "hide") return null;

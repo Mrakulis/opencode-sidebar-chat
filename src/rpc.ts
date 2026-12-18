@@ -78,12 +78,7 @@ import {
   type VoiceQueueItem,
 } from "./voice";
 import { lastAssistantText, speakableText } from "./voiceSpeak";
-import {
-  buildSpeechBody,
-  parseModelRef,
-  resolveSpeechModel,
-  speechErrorText,
-} from "./speech";
+import { buildSpeechBody, parseModelRef, resolveSpeechModel, speechErrorText } from "./speech";
 import type { PtyBridge } from "./ptyBridge";
 import { pickConfigPath, readConfigForMerge, type ConfigScope } from "./configDoc";
 import {
@@ -756,7 +751,6 @@ export function createRpcDispatcher(
       // Any resolved CLI is fine: `resolveCli` prefers the released `opencode`
       // and only falls back to the pre-GA `opencode2` binary. This used to
       // demand `opencode2` by name, which rejected the released one.
-      const log = new Log();
       const cli = await resolveCliImpl(log);
       if (!cli) {
         // Seed the missing/unsupported state so the sidebar offers the install
@@ -1112,18 +1106,22 @@ export function createRpcDispatcher(
             { timeoutMs: 15_000 },
           );
           if (!raw) {
-            throw new Error("The OpenCode service did not answer while reading this session's assets.");
+            throw new Error(
+              "The OpenCode service did not answer while reading this session's assets.",
+            );
           }
           if (!raw.ok) {
             let message: string | undefined;
             try {
               const body = JSON.parse(raw.bytes.toString("utf8")) as { message?: unknown };
-              if (typeof body.message === "string" && body.message.trim()) message = body.message.trim();
+              if (typeof body.message === "string" && body.message.trim())
+                message = body.message.trim();
             } catch {
               /* plain or empty error body */
             }
             throw new Error(
-              message ?? `The daemon answered HTTP ${raw.status} while reading this session's assets.`,
+              message ??
+                `The daemon answered HTTP ${raw.status} while reading this session's assets.`,
             );
           }
           let parsed: unknown;
@@ -1532,10 +1530,9 @@ export function createRpcDispatcher(
      */
     "config.open": async (p) => {
       const scope: ConfigScope = p.scope === "project" ? "project" : "global";
-      const dir = preferredDirectory();
-      const workspace = dir ? canonicalizeDirectory(dir) : undefined;
+      const workspaces = workspaceDirectories();
       const docs = await api.configDocuments().catch(() => []);
-      const picked = pickConfigPath(docs, scope, workspace, os.homedir());
+      const picked = pickConfigPath(docs, scope, workspaces, os.homedir());
       if (!picked.existing) {
         await fs.promises.mkdir(path.dirname(picked.path), { recursive: true });
         try {
@@ -1818,8 +1815,7 @@ export function createRpcDispatcher(
       const providerID = str(p, "providerID");
       const rawSettings = (p.settings ?? {}) as Record<string, unknown>;
       const rawModels = (p.models ?? {}) as Record<string, unknown>;
-      const discovery =
-        p.discovery === undefined ? undefined : validateDiscoveryInput(p.discovery);
+      const discovery = p.discovery === undefined ? undefined : validateDiscoveryInput(p.discovery);
 
       const provider: ProviderSettingsPatch = {};
       for (const key of ["timeout", "headerTimeout", "chunkTimeout"] as const) {
@@ -1903,10 +1899,9 @@ export function createRpcDispatcher(
       }
 
       return queueConfigWrite(async () => {
-        const dir = preferredDirectory();
-        const workspace = dir ? canonicalizeDirectory(dir) : undefined;
+        const workspaces = workspaceDirectories();
         const docs = await api.configDocuments().catch(() => []);
-        const picked = pickConfigPath(docs, "global", workspace, os.homedir());
+        const picked = pickConfigPath(docs, "global", workspaces, os.homedir());
         const writePath = settingsWritePath(picked.path);
         // Only a MISSING file is an empty base. Any other read failure (a Windows
         // sharing violation, EPERM) must surface: merging into `{}` would replace
@@ -1983,10 +1978,9 @@ export function createRpcDispatcher(
       if (Object.keys(patch).length === 0) throw new Error("rpc: nothing to save");
 
       return queueConfigWrite(async () => {
-        const dir = preferredDirectory();
-        const workspace = dir ? canonicalizeDirectory(dir) : undefined;
+        const workspaces = workspaceDirectories();
         const docs = await api.configDocuments().catch(() => []);
-        const picked = pickConfigPath(docs, "global", workspace, os.homedir());
+        const picked = pickConfigPath(docs, "global", workspaces, os.homedir());
         const writePath = settingsWritePath(picked.path);
         const existing = await readConfigForMerge(() => fs.promises.readFile(writePath, "utf8"));
         const parsed = existing === undefined ? {} : parseConfigText(existing);
@@ -2614,6 +2608,7 @@ export function createRpcDispatcher(
    */
   const voiceHandlers: HandlerMap = {
     "voice.open": async () => voice.open(),
+    "voice.cancel": () => Promise.resolve({ cancelled: voice.cancel() }),
     /**
      * Say the reply to a spoken request in the live call (2.1.3+).
      *
@@ -2805,6 +2800,17 @@ export async function maybeNotifyMobileRelease(globalState?: vscode.Memento): Pr
  * persist. Uppercasing the drive avoids the poisoned state entirely.
  */
 export { canonicalizeDirectory } from "./directory";
+
+/** All workspace folders (canonicalized), for multi-root global-config guards. */
+export function workspaceDirectories(): string[] {
+  return [
+    ...new Set(
+      (vscode.workspace.workspaceFolders ?? [])
+        .filter((f) => f.uri.scheme === "file")
+        .map((f) => canonicalizeDirectory(f.uri.fsPath)),
+    ),
+  ];
+}
 
 /** Multi-root: prefer the workspace folder of the focused editor, else first. */
 export function preferredDirectory(): string | undefined {

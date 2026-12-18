@@ -148,9 +148,12 @@ export function SessionsDrawer({
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | undefined>(undefined);
+  /** Monotonic search generation: stale pages from an older query are dropped. */
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     const q = query.trim();
+    const seq = ++searchSeqRef.current;
     if (q.length === 0) {
       setRemote(undefined);
       setNextCursor(undefined);
@@ -170,18 +173,18 @@ export function SessionsDrawer({
           archived: scope === "archived",
         })
         .then((res) => {
-          if (cancelled) return;
+          if (cancelled || seq !== searchSeqRef.current) return;
           setRemote(res?.sessions ?? []);
           setNextCursor(res?.next);
           setSearchError(undefined);
         })
         .catch((e: unknown) => {
-          if (cancelled) return;
+          if (cancelled || seq !== searchSeqRef.current) return;
           setRemote([]);
           setSearchError(e instanceof Error ? e.message : String(e));
         })
         .finally(() => {
-          if (!cancelled) setSearching(false);
+          if (!cancelled && seq === searchSeqRef.current) setSearching(false);
         });
     }, 250);
     return () => {
@@ -193,6 +196,7 @@ export function SessionsDrawer({
   /** Append the next server page. */
   const loadMore = async (): Promise<void> => {
     if (!nextCursor) return;
+    const seq = searchSeqRef.current;
     setSearching(true);
     try {
       const res = await rpc.call<{ sessions: SessionSummary[]; next?: string }>("session.search", {
@@ -201,12 +205,14 @@ export function SessionsDrawer({
         cursor: nextCursor,
         archived: scope === "archived",
       });
+      if (seq !== searchSeqRef.current) return;
       setRemote((prev) => [...(prev ?? []), ...(res?.sessions ?? [])]);
       setNextCursor(res?.next);
     } catch (e) {
+      if (seq !== searchSeqRef.current) return;
       setSearchError(e instanceof Error ? e.message : String(e));
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
   };
 

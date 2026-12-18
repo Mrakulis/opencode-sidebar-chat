@@ -163,9 +163,16 @@ function buildItems(opts: TrayOptions, reachable: boolean): MenuItem[] {
 export function createTray(opts: TrayOptions): TrayHandle {
   let tray: SysTray | undefined;
   let killed = false;
-  // Reachability is decided once: it follows the bind, and a bind change
-  // restarts the host (and therefore this tray).
-  const reachable = opts.resolvePhoneUrl() !== undefined;
+  // Reachability is re-checked while the tray lives: at login the host often
+  // starts before the network address exists, so a value frozen at creation
+  // left "Copy phone URL" disabled forever.
+  let reachable = opts.resolvePhoneUrl() !== undefined;
+  const menu = (): { icon: string; title: string; tooltip: string; items: MenuItem[] } => ({
+    icon: loadIcon(opts.iconPath),
+    title: "OpenCode Companion",
+    tooltip: "OpenCode companion — running in the background",
+    items: buildItems(opts, reachable),
+  });
   const ids = actionIds();
   // Index of the one row that can change while the process runs.
   const autostartSeqId = ACTION_ORDER.indexOf("autostart") + 1;
@@ -173,12 +180,7 @@ export function createTray(opts: TrayOptions): TrayHandle {
 
   try {
     tray = new SysTray({
-      menu: {
-        icon: loadIcon(opts.iconPath),
-        title: "OpenCode Companion",
-        tooltip: "OpenCode companion — running in the background",
-        items: buildItems(opts, reachable),
-      },
+      menu: menu(),
       debug: false,
       // Copy the precompiled tray binary out of the (read-only) extension
       // directory into writable global storage on first run.
@@ -189,9 +191,23 @@ export function createTray(opts: TrayOptions): TrayHandle {
     return { kill: () => undefined, setAutostart: () => undefined, active: false };
   }
 
+  const refreshTimer = setInterval(() => {
+    if (killed) return;
+    const next = opts.resolvePhoneUrl() !== undefined;
+    if (next === reachable) return;
+    reachable = next;
+    try {
+      tray?.sendAction({ type: "update-menu", menu: menu(), seq_id: 0 });
+    } catch (error) {
+      opts.log.error("tray: could not update reachability", error);
+    }
+  }, 15_000);
+  refreshTimer.unref?.();
+
   const kill = (): void => {
     if (killed) return;
     killed = true;
+    clearInterval(refreshTimer);
     try {
       // `false` = do not exit this process; the host owns shutdown ordering.
       tray?.kill(false);

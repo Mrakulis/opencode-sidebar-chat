@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import net from "node:net";
 import { after, describe, it } from "node:test";
+import { startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
 import type { ListenConfig } from "../src/listenConfig";
@@ -20,16 +20,6 @@ const silentLog: CompanionLogger = {
   debug: () => {},
   error: () => {},
 };
-
-/** A port the OS just handed out and released, so the bind below cannot collide. */
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 function makeServer(): CompanionServer {
   return new CompanionServer({
@@ -58,22 +48,24 @@ after(async () => {
 
 describe("companion ownsPort", () => {
   it("is true for the server that actually bound the port", async () => {
-    const port = await freePort();
-    const owner = makeServer();
+    const { server: owner } = await startOwned({
+      configFor,
+      serverFor: () => makeServer(),
+    });
     running.push(owner);
-    await owner.start(configFor(port));
 
     assert.equal(owner.isRunning, true);
     assert.equal(owner.ownsPort, true);
   });
 
   it("is false for a second server that adopts the live listener", async () => {
-    const port = await freePort();
-    const owner = makeServer();
+    const { server: owner, port } = await startOwned({
+      configFor,
+      serverFor: () => makeServer(),
+    });
     const duplicate = makeServer();
     running.push(owner, duplicate);
 
-    await owner.start(configFor(port));
     await duplicate.start(configFor(port));
 
     // Adopting still counts as "running" (that is the in-process window case),
@@ -85,12 +77,13 @@ describe("companion ownsPort", () => {
   });
 
   it("does not stay false after the owner stops and the port is free again", async () => {
-    const port = await freePort();
-    const owner = makeServer();
+    const { server: owner, port } = await startOwned({
+      configFor,
+      serverFor: () => makeServer(),
+    });
     const duplicate = makeServer();
-    running.push(duplicate);
+    running.push(owner, duplicate);
 
-    await owner.start(configFor(port));
     await duplicate.start(configFor(port));
     await owner.stop();
     await duplicate.stop();

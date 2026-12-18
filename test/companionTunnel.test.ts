@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import { after, describe, it } from "node:test";
+import { startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger } from "../src/companionCore";
 import type { ListenConfig } from "../src/listenConfig";
@@ -57,15 +57,6 @@ class FakeTunnel implements OpenTunnel {
   }
 }
 
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
-
 interface Started {
   server: CompanionServer;
   url: string;
@@ -74,29 +65,30 @@ interface Started {
 }
 
 async function startCompanion(tunnel: boolean): Promise<Started> {
-  const port = await freePort();
   let built: FakeTunnel | undefined;
-  const server = new CompanionServer({
-    log: silentLog,
-    discoverEndpoint: async () => undefined,
-    endpointHeaders: () => ({}),
-    tunnelHome: tmpdir(),
-    openTunnel: (options) => {
-      built = new FakeTunnel(options);
-      return built;
-    },
+  const started = await startOwned({
+    configFor: (port) => ({
+      enabled: true,
+      hostname: "127.0.0.1",
+      port,
+      username: USER,
+      password: PASS,
+      cors: [],
+      tunnel,
+    }),
+    serverFor: () =>
+      new CompanionServer({
+        log: silentLog,
+        discoverEndpoint: async () => undefined,
+        endpointHeaders: () => ({}),
+        tunnelHome: tmpdir(),
+        openTunnel: (options) => {
+          built = new FakeTunnel(options);
+          return built;
+        },
+      }),
   });
-  const cfg: ListenConfig = {
-    enabled: true,
-    hostname: "127.0.0.1",
-    port,
-    username: USER,
-    password: PASS,
-    cors: [],
-    tunnel,
-  };
-  await server.start(cfg);
-  return { server, url: `http://127.0.0.1:${port}`, cfg, tunnel: built };
+  return { server: started.server, url: started.url, cfg: started.cfg, tunnel: built };
 }
 
 /** GET /opencode2/health with an explicit Host header (fetch forbids Host). */

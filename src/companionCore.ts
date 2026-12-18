@@ -44,11 +44,7 @@ import {
   SSE_PING,
   type ListenConfig,
 } from "./listenConfig";
-import {
-  readGoUsage as readHostGoUsage,
-  GO_AUTH_ENTRY,
-  GO_CONSOLE_INTEGRATION,
-} from "./goUsage";
+import { readGoUsage as readHostGoUsage, GO_AUTH_ENTRY, GO_CONSOLE_INTEGRATION } from "./goUsage";
 import { prefixedApiUrl } from "./serviceCompat";
 import { OpenTunnelService, type OpenTunnel, type OpenTunnelFactory } from "./opentunnel";
 import { mintPairCode, pairToken, PAIR_CODE_TTL_MS, PAIR_PATH, verifyPairToken } from "./pairing";
@@ -261,7 +257,12 @@ function companionRequest(
     keepStatus?: boolean;
   },
 ): Promise<CompanionAnswer | undefined> {
-  const host = cfg.hostname.trim() === "0.0.0.0" ? "127.0.0.1" : cfg.hostname.trim() || "127.0.0.1";
+  const rawHost = cfg.hostname.trim();
+  // Both wildcard forms are bind directives, not reachable targets.
+  const host =
+    rawHost === "0.0.0.0" || rawHost === "::" || rawHost === "[::]"
+      ? "127.0.0.1"
+      : rawHost || "127.0.0.1";
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if ((opts.auth ?? true) && cfg.password) {
     headers.Authorization = expectedAuthHeader(cfg.username, cfg.password);
@@ -806,9 +807,7 @@ export class CompanionServer {
           ? (body as { data?: unknown }).data
           : body;
       return Array.isArray(data)
-        ? data.filter(
-            (row): row is Record<string, unknown> => !!row && typeof row === "object",
-          )
+        ? data.filter((row): row is Record<string, unknown> => !!row && typeof row === "object")
         : [];
     } catch {
       return [];
@@ -939,6 +938,15 @@ export class CompanionServer {
     // Guard: 0.0.0.0 without password is refused
     if (!isLoopback(cfg.hostname) && !cfg.password) {
       const msg = `Extension server refused to bind ${cfg.hostname}:${cfg.port} without a password. Set opencode2.server.listenPassword or use 127.0.0.1`;
+      this.deps.log.error(msg);
+      this.deps.notify?.(msg);
+      await this.doStop();
+      return;
+    }
+
+    // Guard: the public tunnel publishes even a loopback bind, so it needs a password too
+    if (cfg.tunnel && !cfg.password) {
+      const msg = `Extension server refused to enable the public tunnel without a password. Set opencode2.server.listenPassword or disable the tunnel`;
       this.deps.log.error(msg);
       this.deps.notify?.(msg);
       await this.doStop();
@@ -1224,10 +1232,9 @@ export class CompanionServer {
     headers: Record<string, string>,
   ): Promise<VoiceModelsAnswer> {
     try {
-      const response = await fetch(
-        prefixedApiUrl(baseUrl, "/api/experimental/voice/models"),
-        { headers },
-      );
+      const response = await fetch(prefixedApiUrl(baseUrl, "/api/experimental/voice/models"), {
+        headers,
+      });
       if (!response.ok) {
         if (response.status !== 404) {
           this.deps.log.info(
@@ -2138,6 +2145,8 @@ export class CompanionServer {
       res.on("close", () => {
         try {
           req.unpipe?.(proxyReq);
+          // A half-sent body would leave proxyReq waiting for the rest forever.
+          if (!req.complete) proxyReq.destroy();
         } catch {}
       });
     } else {

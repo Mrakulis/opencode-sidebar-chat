@@ -26,9 +26,12 @@ export function EnvironmentDrawer({ sessionID, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
+  /** Two-step save: the write replaces the whole set and cannot be read back. */
+  const [confirming, setConfirming] = useState(false);
 
   const setRow = (index: number, patch: Partial<Row>): void => {
     setSaved(false);
+    setConfirming(false);
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   };
 
@@ -48,6 +51,7 @@ export function EnvironmentDrawer({ sessionID, onClose }: Props) {
     try {
       await rpc.call("session.environment", { sessionID, variables });
       setSaved(true);
+      setConfirming(false);
       // Keep the drawer open briefly so the confirmation is actually visible.
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -64,18 +68,39 @@ export function EnvironmentDrawer({ sessionID, onClose }: Props) {
         <div className="env-actions">
           <button
             type="button"
-            className="chip primary"
+            className={confirming ? "chip danger" : "chip primary"}
             disabled={busy}
-            title="Send these variables to the server for this session"
-            onClick={() => void save()}
+            title={
+              confirming
+                ? "Confirm: this replaces every variable the session already has"
+                : "Send these variables to the server for this session"
+            }
+            onClick={() => {
+              if (!confirming) {
+                setConfirming(true);
+                return;
+              }
+              void save();
+            }}
           >
-            {busy ? "saving…" : "save"}
+            {busy ? "saving…" : confirming ? "confirm replace" : "save"}
           </button>
+          {confirming && (
+            <button
+              type="button"
+              className="chip"
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+            >
+              cancel
+            </button>
+          )}
           <button
             type="button"
             className="chip"
             onClick={() => {
               setSaved(false);
+              setConfirming(false);
               setRows((r) => [...r, { key: "", value: "" }]);
             }}
           >

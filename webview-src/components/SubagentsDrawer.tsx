@@ -232,6 +232,8 @@ export function SubagentsDrawer({
   const tailLastTopRef = useRef(0);
 
   const current = subagents.find((s) => s.id === selected) ?? subagents[0];
+  const currentIDRef = useRef<string | undefined>(current?.id);
+  currentIDRef.current = current?.id;
   const activeCount = subagents.filter(isSubagentActive).length;
   const currentActive = current ? isSubagentActive(current) : false;
 
@@ -275,6 +277,9 @@ export function SubagentsDrawer({
           time?: { created?: number };
         }>
       >("messages.list", { sessionID });
+      // Drop a late answer for a subagent that is no longer selected: it would
+      // otherwise render (and drive Terminate) under the new selection's header.
+      if (currentIDRef.current !== sessionID) return;
       const shaped = chronologicalTail(
         rows.map((m) => {
           const content = Array.isArray(m.content)

@@ -200,7 +200,15 @@ export async function servePtyStream(
         cursor += chunk.length;
         // Backpressure: a phone on a slow link must not make us buffer the
         // whole scrollback in memory.
-        if (!res.write(chunk)) await waitForDrain(res, PTY_READ_WAIT_MS);
+        if (!res.write(chunk)) {
+          const drained = await waitForDrain(res, PTY_READ_WAIT_MS);
+          if (!drained) {
+            // End the stream instead of writing into an unbounded buffer; the
+            // client resumes from its cursor when it can read again.
+            finish(res.destroyed || res.writableEnded ? "client-gone" : "backpressure-timeout");
+            break;
+          }
+        }
         if (res.destroyed || res.writableEnded) {
           finish("client-gone");
           break;

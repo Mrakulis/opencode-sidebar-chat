@@ -25,17 +25,31 @@ describe("clipboard command", () => {
 describe("copy to clipboard", () => {
   function fakeSpawn(record: { program?: string; data?: string; error?: Error }): {
     spawn: (program: string, args: string[]) => ClipboardChild;
+    settled: Promise<void>;
   } {
+    let markSettled: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => {
+      markSettled = resolve;
+    });
     return {
+      settled,
       spawn: (program) => {
         record.program = program;
-        const listeners: Array<(error: unknown) => void> = [];
+        const listeners: Record<string, Array<(...args: never[]) => void>> = {
+          error: [],
+          spawn: [],
+        };
         setTimeout(() => {
-          if (record.error) for (const listener of listeners) listener(record.error);
+          if (record.error) {
+            for (const listener of listeners["error"] ?? []) listener(record.error as never);
+          } else {
+            for (const listener of listeners["spawn"] ?? []) listener();
+          }
+          markSettled();
         }, 0);
         return {
-          on: (_event, listener) => {
-            listeners.push(listener);
+          on: (event, listener) => {
+            listeners[event]?.push(listener);
             return undefined;
           },
           stdin: {
@@ -48,15 +62,15 @@ describe("copy to clipboard", () => {
     };
   }
 
-  it("pipes the URL to the platform tool", () => {
+  it("pipes the URL to the platform tool", async () => {
     const record: { program?: string; data?: string } = {};
-    assert.equal(
-      copyToClipboard("http://100.64.0.10:12421", {
-        ...fakeSpawn(record),
-        platform: "win32",
-      }),
-      true,
-    );
+    const fake = fakeSpawn(record);
+    const copied = copyToClipboard("http://100.64.0.10:12421", {
+      spawn: fake.spawn,
+      platform: "win32",
+    });
+    await fake.settled;
+    assert.equal(await copied, true);
     assert.equal(record.program, "clip");
     assert.equal(record.data, "http://100.64.0.10:12421");
   });
@@ -64,7 +78,7 @@ describe("copy to clipboard", () => {
   it("reports a missing tool instead of pretending it worked", async () => {
     const errors: string[] = [];
     assert.equal(
-      copyToClipboard("http://x", {
+      await copyToClipboard("http://x", {
         ...fakeSpawn({}),
         platform: "freebsd",
         log: { error: (m) => errors.push(m) },
@@ -74,13 +88,15 @@ describe("copy to clipboard", () => {
     assert.match(errors[0] ?? "", /not supported/);
 
     const failed: string[] = [];
-    copyToClipboard("http://x", {
-      ...fakeSpawn({ error: new Error("ENOENT") }),
+    const fake = fakeSpawn({ error: new Error("ENOENT") });
+    const copied = copyToClipboard("http://x", {
+      spawn: fake.spawn,
       platform: "linux",
       log: { error: (m) => failed.push(m) },
     });
     // The spawn failure arrives on the child's 'error' event.
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await fake.settled;
+    assert.equal(await copied, false);
     assert.match(failed[0] ?? "", /is 'xclip' available|clipboard copy failed/);
   });
 });
