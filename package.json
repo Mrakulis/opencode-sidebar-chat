@@ -2,7 +2,7 @@
   "name": "opencode2-vscode-gui",
   "displayName": "OpenCode Sidebar Chat: Agent GUI",
   "description": "A sidebar GUI for the OpenCode AI coding agent in VS Code: watch each tool call and diff as it runs, approve a change before it touches your files, and keep sessions, terminal and the OpenCode service in view.",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "publisher": "Mrakulis",
   "author": "Mrakulis",
   "license": "MIT",

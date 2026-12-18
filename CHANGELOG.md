@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-18
+
 ### Added
 
 - **Automations can be renamed and given a timeout from the panel.** Open Automations and choose edit on an automation: change its name, and for code or shell automations set an optional timeout (leaving it blank removes the limit). Prompt automations reject a timeout, which the panel hides.
