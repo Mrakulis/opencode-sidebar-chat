@@ -27,6 +27,9 @@ describe("actionsForEvent", () => {
     // Forward-compat aliases (a 2.0.x daemon may emit the v2 spelling).
     assert.deepEqual(actionsForEvent("permission.v2.asked"), ["permissions"]);
     assert.deepEqual(actionsForEvent("permission.v2.replied"), ["permissions"]);
+    for (const type of ["session.asset.added", "session.asset.updated", "session.asset.removed"]) {
+      assert.deepEqual(actionsForEvent(type), ["assets"], type);
+    }
   });
   it("requests a slash-catalog reload for command, skill and model updates", () => {
     for (const type of ["command.updated", "skill.updated", "model.updated"]) {

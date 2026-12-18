@@ -27,7 +27,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { fileURLToPath } from "node:url";
 import { CompanionServer } from "../src/companionCore.ts";
-import { voicePagePath } from "../src/voice.ts";
+import { dictatePagePath, voicePagePath } from "../src/voice.ts";
 
 const USERNAME = "opencode";
 const PASSWORD = "probe-password";
@@ -96,6 +96,16 @@ function startFakeDaemon() {
       }
       // Availability discovery reads the daemon's integrations, so the fake has
       // to answer that one too: OpenAI via an environment key, xAI not stored.
+      if (req.url === "/api/experimental/generate/transcription") {
+        if (body.includes('"fail-dictation"')) {
+          res.writeHead(503);
+          res.end(JSON.stringify({ _tag: "ServiceUnavailableError", message: "No transcription key" }));
+          return;
+        }
+        res.writeHead(200);
+        res.end(JSON.stringify({ data: { text: "dictated words" } }));
+        return;
+      }
       if (req.url === "/api/integration") {
         res.writeHead(200);
         res.end(
@@ -149,6 +159,7 @@ const companion = new CompanionServer({
     authorization: "Basic " + Buffer.from(`${USERNAME}:${PASSWORD}`).toString("base64"),
   }),
   voicePagePath: voicePagePath(fileURLToPath(new URL("../dist", import.meta.url))),
+  dictatePagePath: dictatePagePath(fileURLToPath(new URL("../dist", import.meta.url))),
 });
 
 const port = await freePort();
@@ -383,6 +394,86 @@ const drainedAgain = await call("/opencode2/voice/pending", { headers: { authori
 check("draining empties the queue", JSON.parse(drainedAgain.text).items.length === 0);
 const unauthenticated = await call("/opencode2/voice/pending");
 check("the drain needs the password", unauthenticated.status === 401, `${unauthenticated.status}`);
+
+// 7. dictation: its own purpose-bound token, page, transcription, and end
+const mintDictation = async () => {
+  const response = await call("/opencode2/dictate/token", {
+    method: "POST",
+    headers: { authorization: basic, "content-type": "application/json" },
+    body: JSON.stringify({ model: { providerID: "openai", id: "whisper" } }),
+  });
+  check(
+    "a dictation token is minted with the companion password",
+    response.status === 200 && typeof JSON.parse(response.text).token === "string",
+    response.text,
+  );
+  return JSON.parse(response.text).token;
+};
+const dictateToken = await mintDictation();
+const dictPage = await call(`/opencode2/dictate?t=${encodeURIComponent(dictateToken)}`);
+check(
+  "the dictation page loads with a dictate token",
+  dictPage.status === 200 && dictPage.text.includes("OpenCode dictation"),
+);
+check("the dictation page never echoes the token", !dictPage.text.includes(dictateToken));
+const dictateCross = await call(`/opencode2/dictate?t=${encodeURIComponent(pageToken)}`);
+check("a voice token cannot open the dictation page", dictateCross.status === 401);
+const voiceCross = await call("/opencode2/voice/session", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  body: JSON.stringify({ model: "gpt-realtime", transport: { type: "webrtc", sdp: "v=0" } }),
+});
+check("a dictation token cannot open a voice session", voiceCross.status === 401);
+
+const dictAudio = Buffer.from("hello").toString("base64");
+const dictBad = await call("/opencode2/dictate/transcribe", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  body: JSON.stringify({ audio: { data: dictAudio, mime: "image/png" } }),
+});
+check("a non-audio dictation body is refused", dictBad.status === 400);
+
+const dictated = await call("/opencode2/dictate/transcribe", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  body: JSON.stringify({ audio: { data: dictAudio, mime: "audio/webm", name: "rec.webm" } }),
+});
+check(
+  "dictation transcribes and returns the text",
+  dictated.status === 200 && JSON.parse(dictated.text).text === "dictated words",
+  dictated.text,
+);
+const transcriptionCall = daemon.seen.findLast(
+  (entry) => entry.path === "/api/experimental/generate/transcription",
+);
+check(
+  "dictation forwarded the configured model and daemon auth",
+  transcriptionCall?.auth === basic &&
+    transcriptionCall?.body.includes('"whisper"') &&
+    transcriptionCall?.body.includes('"audio/webm"'),
+  JSON.stringify(transcriptionCall),
+);
+const dictPending = await call("/opencode2/voice/pending", { headers: { authorization: basic } });
+const dictItems = JSON.parse(dictPending.text).items;
+check(
+  "dictation queues a raw transcript without a voice label",
+  dictItems.length === 1 &&
+    dictItems[0].kind === "transcript" &&
+    dictItems[0].raw === true &&
+    dictItems[0].text === "dictated words",
+  JSON.stringify(dictItems),
+);
+const dictEnd = await call("/opencode2/dictate/end", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  body: "{}",
+});
+check("dictation end answers 200", dictEnd.status === 200);
+const dictAfterEnd = await call("/opencode2/voice/pending", { headers: { authorization: basic } });
+check(
+  "dictation end is queued",
+  JSON.parse(dictAfterEnd.text).items.some((item) => item.kind === "end"),
+);
 
 daemon.close();
 await companion.stop();

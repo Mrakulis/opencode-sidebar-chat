@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenCode dictation</title>
+    <style>
+      :root { color-scheme: dark light; }
+      body {
+        margin: 0;
+        padding: 24px;
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: Canvas;
+        color: CanvasText;
+      }
+      main { max-width: 720px; margin: 0 auto; }
+      h1 { font-size: 20px; margin: 0 0 6px; }
+      .hint { color: GrayText; margin: 0 0 16px; }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        border-radius: 6px;
+        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+        background: color-mix(in srgb, CanvasText 8%, transparent);
+        color: inherit;
+        cursor: pointer;
+      }
+      button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      #status { min-height: 20px; }
+      #status.error { color: #dc2626; }
+      #result {
+        width: 100%;
+        min-height: 140px;
+        box-sizing: border-box;
+        margin-top: 12px;
+        padding: 10px;
+        font: inherit;
+        border-radius: 6px;
+        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+        background: transparent;
+        color: inherit;
+        resize: vertical;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>OpenCode dictation</h1>
+      <p class="hint">
+        Record a thought, then stop and transcribe. The text is staged in your VS Code composer as
+        an editable draft, never sent automatically.
+      </p>
+      <div class="row">
+        <button id="record" class="primary" type="button">Start dictation</button>
+        <button id="done" type="button">Done</button>
+      </div>
+      <div id="status" role="status"></div>
+      <textarea id="result" aria-label="Dictated text" placeholder="Your transcript appears here"></textarea>
+    </main>
+    <script>
+      var token = "";
+      var recording = false;
+      var busy = false;
+      var ended = false;
+      var tooLarge = false;
+      var recordedBytes = 0;
+      var mediaRecorder = null;
+      var stream = null;
+      var chunks = [];
+      var timer = null;
+      var MAX_BYTES = 8 * 1024 * 1024;
+      var MAX_MS = 120000;
+
+      try {
+        var params = new URLSearchParams(location.search);
+        token = params.get("t") || "";
+        params.delete("t");
+        var query = params.toString();
+        history.replaceState(null, "", location.pathname + (query ? "?" + query : ""));
+      } catch (e) {
+        token = "";
+      }
+
+      var recordBtn = document.getElementById("record");
+      var doneBtn = document.getElementById("done");
+      var statusEl = document.getElementById("status");
+      var resultEl = document.getElementById("result");
+
+      function setStatus(text, isError) {
+        statusEl.textContent = text || "";
+        statusEl.className = isError ? "error" : "";
+      }
+
+      function setBusy(next) {
+        busy = next;
+        recordBtn.disabled = ended || busy || !token || !navigator.mediaDevices;
+        doneBtn.disabled = ended;
+      }
+
+      function pickMime() {
+        if (typeof MediaRecorder === "undefined") return "";
+        var candidates = [
+          "audio/webm;codecs=opus",
+          "audio/webm",
+          "audio/mp4",
+          "audio/ogg;codecs=opus",
+        ];
+        for (var i = 0; i < candidates.length; i += 1) {
+          if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+        }
+        return "";
+      }
+
+      function bytesToBase64(bytes) {
+        var chunkSize = 0x8000;
+        var binary = "";
+        for (var i = 0; i < bytes.length; i += chunkSize) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+        }
+        return btoa(binary);
+      }
+
+      function stopTracks() {
+        if (stream) {
+          stream.getTracks().forEach(function (track) { track.stop(); });
+          stream = null;
+        }
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      }
+
+      async function transcribe(blob) {
+        if (ended) return;
+        if (blob.size > MAX_BYTES) {
+          setStatus("That recording is over the 8 MB limit. Try a shorter recording.", true);
+          return;
+        }
+        setStatus("Transcribing...", false);
+        var bytes = new Uint8Array(await blob.arrayBuffer());
+        var response;
+        try {
+          response = await fetch("/opencode2/dictate/transcribe", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "X-OpenCode2-Voice": token,
+            },
+            body: JSON.stringify({
+              audio: {
+                data: bytesToBase64(bytes),
+                mime: blob.type || "audio/webm",
+                name: "dictation." + (blob.type.indexOf("mp4") >= 0 ? "m4a" : "webm"),
+              },
+            }),
+          });
+        } catch (e) {
+          setStatus("The companion server could not be reached.", true);
+          return;
+        }
+        var text = await response.text();
+        if (ended) return;
+        var parsed = {};
+        try { parsed = text ? JSON.parse(text) : {}; } catch (e) { parsed = {}; }
+        if (!response.ok) {
+          setStatus(
+            parsed && (parsed.message || parsed.error)
+              ? String(parsed.message || parsed.error)
+              : "The dictation request failed (" + response.status + ").",
+            true,
+          );
+          return;
+        }
+        var transcript = parsed && typeof parsed.text === "string" ? parsed.text : "";
+        if (!transcript) {
+          setStatus("No speech was recognized.", true);
+          return;
+        }
+        resultEl.value = transcript;
+        setStatus("Transcript staged in the VS Code composer.", false);
+      }
+
+      async function startRecording() {
+        if (ended) {
+          setStatus("Dictation ended. Close this tab and reopen it from the extension.", false);
+          return;
+        }
+        if (busy || recording || !token) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setStatus("This browser cannot record audio on this page. Voice needs HTTPS or localhost.", true);
+          return;
+        }
+        if (typeof MediaRecorder === "undefined") {
+          setStatus("This browser does not support audio recording.", true);
+          return;
+        }
+        var mime = pickMime();
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (e) {
+          var name = e && e.name ? String(e.name) : "";
+          setStatus(
+            name === "NotAllowedError"
+              ? "Microphone permission was refused. Allow the microphone and try again."
+              : "The microphone could not be opened.",
+            true,
+          );
+          return;
+        }
+        try {
+          mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        } catch (e) {
+          stopTracks();
+          setStatus("This browser could not start a recording.", true);
+          return;
+        }
+        chunks = [];
+        tooLarge = false;
+        recordedBytes = 0;
+        mediaRecorder.ondataavailable = function (event) {
+          if (!event.data || event.data.size === 0) return;
+          chunks.push(event.data);
+          recordedBytes += event.data.size;
+          if (recordedBytes > MAX_BYTES && recording && mediaRecorder && mediaRecorder.state !== "inactive") {
+            tooLarge = true;
+            setStatus("Recording stopped at the 8 MB limit.", true);
+            mediaRecorder.stop();
+          }
+        };
+        mediaRecorder.onstop = function () {
+          var blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
+          stopTracks();
+          recording = false;
+          recordBtn.textContent = "Start dictation";
+          if (tooLarge) {
+            setStatus("That recording passed the 8 MB limit. Try a shorter recording.", true);
+            setBusy(false);
+            return;
+          }
+          void transcribe(blob).finally(function () { setBusy(false); });
+        };
+        mediaRecorder.onerror = function () {
+          stopTracks();
+          recording = false;
+          setBusy(false);
+          recordBtn.textContent = "Start dictation";
+          setStatus("Recording failed.", true);
+        };
+        mediaRecorder.start();
+        recording = true;
+        recordBtn.textContent = "Stop & transcribe";
+        setStatus("Recording... press Stop & transcribe when you are done.", false);
+        timer = setTimeout(function () {
+          if (recording && mediaRecorder && mediaRecorder.state !== "inactive") {
+            setBusy(true);
+            setStatus("Recording stopped at the 2 minute limit. Transcribing...", false);
+            mediaRecorder.stop();
+          }
+        }, MAX_MS);
+      }
+
+      function stopRecording() {
+        if (!recording || !mediaRecorder) return;
+        setBusy(true);
+        setStatus("Finishing the recording...", false);
+        if (mediaRecorder.state !== "inactive") mediaRecorder.stop();
+      }
+
+      recordBtn.addEventListener("click", function () {
+        if (recording) stopRecording();
+        else void startRecording();
+      });
+
+      async function sendEnd(keepalive) {
+        if (ended || !token) return;
+        ended = true;
+        try {
+          await fetch("/opencode2/dictate/end", {
+            method: "POST",
+            keepalive: keepalive === true,
+            headers: {
+              "content-type": "application/json",
+              "X-OpenCode2-Voice": token,
+            },
+            body: "{}",
+          });
+        } catch (e) {
+          /* best effort on page close */
+        }
+      }
+
+      function finishPage() {
+        if (ended) return;
+        if (recording && mediaRecorder) {
+          mediaRecorder.onstop = function () { stopTracks(); recording = false; };
+          try {
+            if (mediaRecorder.state !== "inactive") mediaRecorder.stop();
+          } catch (e) { /* already stopped */ }
+        }
+        stopTracks();
+        void sendEnd(true);
+        recordBtn.disabled = true;
+        doneBtn.disabled = true;
+        setStatus("Dictation ended. You can close this tab.", false);
+        try { window.close(); } catch (e) { /* browser may keep the tab open */ }
+      }
+
+      doneBtn.addEventListener("click", finishPage);
+
+      window.addEventListener("pagehide", function () {
+        if (recording && mediaRecorder && mediaRecorder.state !== "inactive") {
+          try { mediaRecorder.stop(); } catch (e) { /* ignore */ }
+        }
+        stopTracks();
+        void sendEnd(true);
+      });
+
+      if (!token) {
+        setStatus("This page was opened without a dictation link. Open it from the extension's Speech panel.", true);
+      } else if (!navigator.mediaDevices) {
+        setStatus("This browser cannot record audio on this page. Dictation needs HTTPS or localhost.", true);
+      }
+      setBusy(false);
+    </script>
+  </body>
+</html>

@@ -232,6 +232,7 @@ export function mergeProviderSettings(
   providerID: string,
   provider: ProviderSettingsPatch,
   models: Record<string, ModelSettingsPatch>,
+  discovery?: import("./providerDiscovery").ProviderDiscovery | null,
 ): Record<string, unknown> {
   const next = { ...config };
   const legacyMap = asRecord(next.provider);
@@ -252,6 +253,11 @@ export function mergeProviderSettings(
     applyPatch(settings, provider as Record<string, unknown>);
     if (Object.keys(settings).length === 0) delete entry[settingsKey];
     else entry[settingsKey] = settings;
+  }
+
+  if (discovery !== undefined) {
+    if (discovery === null) delete entry.discovery;
+    else entry.discovery = { ...discovery };
   }
 
   const modelKeys = Object.keys(models);

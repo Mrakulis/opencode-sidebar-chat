@@ -21,6 +21,11 @@ describe("DRAWER_IDS", () => {
   it("has no duplicates", () => {
     assert.equal(new Set(DRAWER_IDS).size, DRAWER_IDS.length);
   });
+
+  it("includes the media and speech drawers", () => {
+    assert.equal(isDrawerId("assets"), true);
+    assert.equal(isDrawerId("speech"), true);
+  });
 });
 
 describe("isDrawerId", () => {

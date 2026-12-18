@@ -69,10 +69,14 @@ interface Props {
   onOpenSchedules?(): void;
   /** Published artifacts for this workspace. */
   onOpenArtifacts?(): void;
+  /** Indexed images/video/audio/documents for the active session (2.6+). */
+  onOpenAssets?(): void;
   /** The daemon's skill catalog, with one skill file readable at a time. */
   onOpenSkills?(): void;
   /** Daemon environment secrets, names and scopes only. */
   onOpenSecrets?(): void;
+  /** Read aloud and browser dictation over the daemon's 2.6 speech models. */
+  onOpenSpeech?(): void;
   onOpenSavedPermissions(): void;
   onOpenInstructions(): void;
   onOpenWorktrees(): void;
@@ -379,6 +383,10 @@ export function HeaderBar(props: Props) {
                 {item("Artifacts…", () => props.onOpenArtifacts?.(), {
                   title: "Preview what the daemon published for this workspace",
                 })}
+                {item("Session assets…", () => props.onOpenAssets?.(), {
+                  disabled: !props.sessionId,
+                  title: "Images, video, audio and documents indexed for this session",
+                })}
 
                 <div className="menu-section">workspace</div>
                 {item("Instructions…", props.onOpenInstructions, {
@@ -410,6 +418,9 @@ export function HeaderBar(props: Props) {
                 {item("MCP servers…", props.onOpenMcp)}
                 {item("Environment secrets…", () => props.onOpenSecrets?.(), {
                   title: "Named daemon secrets by scope; values are never shown",
+                })}
+                {item("Speech…", () => props.onOpenSpeech?.(), {
+                  title: "Read replies aloud or dictate into the composer with 2.6 speech models",
                 })}
                 {item("Saved permissions…", props.onOpenSavedPermissions)}
                 {item("Open config file", props.onOpenConfig, {

@@ -168,20 +168,24 @@ export function activate(context: vscode.ExtensionContext): void {
     // appears in the timeline as a Voice message (`voiceDelegation.ts`) and
     // obeys the same permission rules as anything typed.
     onDelegation: (delegation) => provider.pushVoiceDelegation(delegation.text),
-    onEnd: (reason) => {
+    onEnd: (reason, mode) => {
+      const label = mode === "dictate" ? "Dictation" : "Voice session";
+      const page = mode === "dictate" ? "dictation page" : "voice page";
       if (reason === "ended") {
         void vscode.window.showInformationMessage(
-          "Voice session ended. Spoken requests went to the agent; any transcript is in the composer.",
+          mode === "dictate"
+            ? "Dictation ended. Any transcript is in the composer."
+            : "Voice session ended. Spoken requests went to the agent; any transcript is in the composer.",
         );
         return;
       }
       // Nothing was lost silently: a lost or timed-out watch means the page
-      // stopped reporting, which the user needs to know because the call in the
-      // browser may still be running.
+      // stopped reporting, which the user needs to know because the page in
+      // the browser may still be running.
       void vscode.window.showWarningMessage(
         reason === "timeout"
-          ? "Voice session watch timed out after 90 minutes. Any new transcript will not reach the composer."
-          : "Lost contact with the voice page. Any new transcript will not reach the composer.",
+          ? `${label} watch timed out after 90 minutes. Any new transcript will not reach the composer.`
+          : `Lost contact with the ${page}. Any new transcript will not reach the composer.`,
       );
     },
   });

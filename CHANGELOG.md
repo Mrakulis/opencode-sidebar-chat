@@ -6,10 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Automations can be renamed and given a timeout from the panel.** Open Automations and choose edit on an automation: change its name, and for code or shell automations set an optional timeout (leaving it blank removes the limit). Prompt automations reject a timeout, which the panel hides.
+- **Provider settings can turn on automatic model discovery.** Providers now offer a model discovery choice (OpenAI, OpenRouter or LiteLLM) with an optional model-list path, so the service can discover a gateway's models for you.
+- **Session assets can be browsed and opened.** When the service's session asset index is enabled, a new Session assets drawer lists the images, video, audio and documents of the active session with type filters, and opens an asset in VS Code.
+- **Read replies aloud and dictate with OpenCode 2.6 speech models.** A new Speech drawer lists available speech and transcription models: read typed text or the last reply aloud, or open a microphone dictation page in your browser whose transcript is staged in the composer as an editable draft. Assistant messages also gain a Read aloud action.
+
 ### Fixed
 
 - **A waiting approval or question stays with its chat.** Switching sessions no longer clears pending permission and question cards, and retry status now belongs to the session that produced it.
-- **Sending keeps your mentions and does not jump the gun while you compose.** Mentions attached to a message were being dropped on the way out. Text composed with an input method editor is no longer sent partway through, and a pending attachment is no longer lost when you send or switch sessions.
+- **Sending keeps your mentions and does not jump the gun while you compose.** Mentions attached to a message were being dropped on the way out; agent and skill mentions now reach the model. Text composed with an input method editor is no longer sent partway through, and a pending attachment is no longer lost when you send or switch sessions.
+- **Speech and other non-chat models no longer appear in the chat model picker.** Speech, transcription, video, realtime and embedding models are filtered out alongside image and decision models, while unknown future kinds stay visible.
 - **Saving settings and editing files is safer.** Two provider settings saves made at the same time can no longer overwrite each other, MCP server commands with spaces or quotes are passed correctly, and a configured cleanup can no longer target a drive or filesystem root. Config files saved with a UTF-8 byte order marker now load correctly.
 - **Remote terminal, companion and voice connections are sturdier.** Voice links can be opened once, a rejected connection reports its error once, and stalled companion requests, uploads and terminal streams now time out instead of hanging. The companion also refuses file requests that are not regular files or exceed its size limit.
 - **Panels keep the right data in front of you.** Drawers now discard late replies, keep unsaved edits while open, stop duplicate terminal output, and handle a cleared number field without saving zero. Opening an OAuth link hands it to your browser, and clearing the selection clears what the copy command would copy.

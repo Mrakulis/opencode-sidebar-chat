@@ -33,7 +33,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Service, type Endpoint } from "@opencode/client/service";
-import { voicePagePath } from "./voice";
+import { dictatePagePath, voicePagePath } from "./voice";
 import { CompanionServer, hasLocalAddress, type CompanionLogger } from "./companionCore";
 import { copyToClipboard } from "./clipboard";
 import {
@@ -408,6 +408,7 @@ async function main(): Promise<void> {
     // The optional voice page: a static asset of the extension, resolved from
     // this bundle's directory so both host modes serve the same file.
     voicePagePath: voicePagePath(__dirname),
+    dictatePagePath: dictatePagePath(__dirname),
     notify: (message) => log.error(`notify: ${message}`),
     // At logon a mesh/VPN address may not exist yet (Tailscale et al.); the
     // login item has nobody to report to, so wait it out instead of dying.

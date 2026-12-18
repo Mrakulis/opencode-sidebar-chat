@@ -21,6 +21,7 @@ export type UiAction =
   | "inbox" // inbox drawer tick (pending follow-ups)
   | "shells" // shell panel tick (server-owned commands)
   | "terminal" // terminal panel tick (pty lifecycle)
+  | "assets" // session asset index tick
   | "commands"; // slash-catalog reload
 
 const TABLE: Record<string, UiAction[]> = {
@@ -72,6 +73,10 @@ const TABLE: Record<string, UiAction[]> = {
 
   // usage & context
   "session.usage.updated": ["sessions"],
+  // session asset index (2.6.0; routed ahead of the locked SDK union)
+  "session.asset.added": ["assets"],
+  "session.asset.updated": ["assets"],
+  "session.asset.removed": ["assets"],
   // NOTE: "session.usage.recorded" existed in the beta-18050 types file but
   // was NOT in its V2Event union, and is gone entirely in beta-18230 — do not
   // route it unless a future server reintroduces it (drift-guard enforces).

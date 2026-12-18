@@ -24,9 +24,10 @@ import {
   parseVoiceSessionConfigJson,
   planVoiceSession,
   voicePageUrl,
+  type DictationConfig,
   type VoiceQueueItem,
 } from "./voice";
-import type { VoiceOpenResult } from "./protocol";
+import type { SpeechDictateResult, VoiceOpenResult } from "./protocol";
 
 export interface VoiceLogger {
   info(message: string): void;
@@ -53,6 +54,10 @@ export interface VoiceServiceDeps {
   sessionConfigJson(): string;
   /** Mint the page's token: in-process, or through the detached host. */
   mintToken(session?: Record<string, unknown>): Promise<{ token: string; ttlMs: number } | undefined>;
+  /** Mint a purpose-bound dictation token carrying the chosen model. */
+  mintDictation(config: DictationConfig): Promise<{ token: string; ttlMs: number } | undefined>;
+  /** URL for the companion's dictation page plus its token. */
+  dictatePageUrl(base: string, token: string): string;
   /** Drain what the page reported; `undefined` means the companion did not answer. */
   drain(): Promise<VoiceQueueItem[] | undefined>;
   /** Open the page in the user's browser. */
@@ -66,7 +71,7 @@ export interface VoiceServiceDeps {
    */
   onTranscript?(text: string): void;
   onDelegation?(delegation: VoiceDelegationItem): void;
-  onEnd?(reason: "ended" | "timeout" | "lost"): void;
+  onEnd?(reason: "ended" | "timeout" | "lost", mode: "voice" | "dictate"): void;
   now?(): number;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -91,7 +96,7 @@ export interface VoiceDelegationItem {
 export type VoiceSink = {
   onTranscript(text: string): void;
   onDelegation(delegation: VoiceDelegationItem): void;
-  onEnd(reason: "ended" | "timeout" | "lost"): void;
+  onEnd(reason: "ended" | "timeout" | "lost", mode: "voice" | "dictate"): void;
 };
 
 export class VoiceService {
@@ -101,6 +106,7 @@ export class VoiceService {
   private deadline = 0;
   private failures = 0;
   private timer: unknown;
+  private mode: "voice" | "dictate" = "voice";
   private sink: VoiceSink;
 
   constructor(private readonly deps: VoiceServiceDeps) {
@@ -212,17 +218,63 @@ export class VoiceService {
       };
     }
 
-    this.start();
+    this.start(this.now(), "voice");
     this.deps.log.info(`voice: page opened for ${plan.model}`);
     return { kind: "ok", model: plan.model };
   }
 
+  /**
+   * Open the companion's dictation page and watch for raw transcripts. Shares
+   * the single watch loop with a voice call, so one page is active at a time.
+   */
+  async dictate(config: DictationConfig): Promise<SpeechDictateResult> {
+    if (this.running || this.opening) {
+      return {
+        kind: "unavailable",
+        reason: "A voice or dictation page is already open. Finish that one, or close its browser tab.",
+      };
+    }
+    this.opening = true;
+    try {
+      const base = await this.deps.companionBaseUrl();
+      if (!base) {
+        return {
+          kind: "unavailable",
+          reason:
+            "The companion server is not running, and it is what serves the dictation page. Start it from the Companion drawer, then try again.",
+        };
+      }
+      const minted = await this.deps.mintDictation(config);
+      if (!minted) {
+        return {
+          kind: "unavailable",
+          reason:
+            "The companion did not answer the dictation request. Check that it is running, then try again.",
+        };
+      }
+      try {
+        await this.deps.open(this.deps.dictatePageUrl(base, minted.token));
+      } catch (error) {
+        return {
+          kind: "unavailable",
+          reason: `The dictation page could not be opened in your browser: ${describeError(error)}`,
+        };
+      }
+      this.start(this.now(), "dictate");
+      this.deps.log.info("dictation: page opened");
+      return { kind: "ok" };
+    } finally {
+      this.opening = false;
+    }
+  }
+
   /** Begin watching (also the seam the tests drive directly). */
-  start(now = this.now()): void {
+  start(now = this.now(), mode: "voice" | "dictate" = "voice"): void {
     if (this.timer !== undefined) {
       this.clear(this.timer);
       this.timer = undefined;
     }
+    this.mode = mode;
     this.running = true;
     this.failures = 0;
     this.deadline = now + VOICE_POLL_MAX_MS;
@@ -269,7 +321,7 @@ export class VoiceService {
             text: item.text,
           });
         } else {
-          lines.push(formatVoiceSegment(item.role, item.text));
+          lines.push(item.raw === true ? item.text : formatVoiceSegment(item.role, item.text));
         }
       }
       // Delegations first: each one is a prompt the user already spoke and
@@ -286,9 +338,10 @@ export class VoiceService {
   }
 
   private finish(reason: "ended" | "timeout" | "lost"): void {
+    const mode = this.mode;
     this.stop();
-    this.deps.log.info(`voice: session ${reason}`);
-    this.sink.onEnd(reason);
+    this.deps.log.info(`${mode}: session ${reason}`);
+    this.sink.onEnd(reason, mode);
   }
 
   private arm(delayMs: number): void {

@@ -85,6 +85,7 @@ export function Feed({
   onRegenerate,
   onEditMessage,
   onForkAt,
+  onSpeakMessage,
   agentKind,
   suppressQuestions,
   onAnswer,
@@ -138,7 +139,9 @@ export function Feed({
   onEditMessage?: (text: string) => void;
   /** Fork the session at a message boundary (`session.fork` with `before`). */
   onForkAt?: (messageID: string) => void;
-  /** Live agent kind — seeds trailing pending user when no following assistant yet */
+  /** Read an assistant reply aloud through the daemon's speech model. */
+  onSpeakMessage?: (text: string) => void;
+  /** Live agent kind - seeds trailing pending user when no following assistant yet */
   agentKind?: "plan" | "build" | "other";
   /** Hide legacy `question` cards while a V2 form owns the turn (form.reply). */
   suppressQuestions?: boolean;
@@ -851,6 +854,7 @@ export function Feed({
                       onRegenerate={onRegenerate}
                       onEditMessage={onEditMessage}
                       onForkAt={onForkAt}
+                      onSpeakMessage={onSpeakMessage}
                       userPlan={isUser(m) ? userPlanById.get((m as { id: string }).id) : undefined}
                       suppressQuestions={suppressQuestions}
                       onAnswer={onAnswer}
@@ -1207,6 +1211,7 @@ function MessageGroup({
   onRegenerate,
   onEditMessage,
   onForkAt,
+  onSpeakMessage,
   userPlan,
   suppressQuestions,
   onAnswer,
@@ -1234,6 +1239,7 @@ function MessageGroup({
   onRegenerate?: () => void;
   onEditMessage?: (text: string) => void;
   onForkAt?: (messageID: string) => void;
+  onSpeakMessage?: (text: string) => void;
   userPlan?: "plan" | "build";
   suppressQuestions?: boolean;
   onAnswer?: (text: string) => void;
@@ -1373,6 +1379,14 @@ function MessageGroup({
         ),
     ) ?? [];
   const contentEntries = groupMessageParts(visibleContent);
+  const speakText = visibleContent
+    .map((part) => {
+      const record = part as { type?: unknown; text?: unknown };
+      return record.type === "text" && typeof record.text === "string" ? record.text : "";
+    })
+    .filter((text) => text.trim().length > 0)
+    .join("\n\n")
+    .trim();
 
   return (
     <article className="msg assistant" data-message-id={message.id}>
@@ -1423,6 +1437,7 @@ function MessageGroup({
           turnChanges?.length === 1 ? "" : "s"
         }`}
         onRegenerate={isLast ? onRegenerate : undefined}
+        onSpeak={onSpeakMessage && speakText ? () => onSpeakMessage(speakText) : undefined}
       />
       {messageStats && (message.cost !== undefined || message.tokens !== undefined) && (
         <footer className="msg-foot">
@@ -1505,6 +1520,7 @@ function MessageActions({
   reviewLabel = "Review changes",
   onRegenerate,
   onFork,
+  onSpeak,
 }: {
   onCopy?: () => void;
   onEdit?: () => void;
@@ -1513,12 +1529,15 @@ function MessageActions({
   onRegenerate?: () => void;
   /** Fork the session so this message is the last one carried over. */
   onFork?: () => void;
+  /** Read this reply aloud through the daemon's speech model. */
+  onSpeak?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const actions = [
     onEdit ? { label: "Edit and resend", run: onEdit } : undefined,
     onCopy ? { label: "Copy", run: onCopy } : undefined,
+    onSpeak ? { label: "Read aloud", run: onSpeak } : undefined,
     onReview ? { label: reviewLabel, run: onReview } : undefined,
     onRegenerate ? { label: "Regenerate response", run: onRegenerate } : undefined,
     onFork ? { label: "Fork from here", run: onFork } : undefined,

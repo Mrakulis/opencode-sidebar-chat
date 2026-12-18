@@ -53,6 +53,16 @@ export const VOICE_END_PATH = "/opencode2/voice/session/end";
 export const VOICE_TOKEN_PATH = "/opencode2/voice/token";
 export const VOICE_PENDING_PATH = "/opencode2/voice/pending";
 
+/** Dictation (2.6.0 transcription) uses its own token-authorised browser page. */
+export const DICTATE_PAGE_PATH = "/opencode2/dictate";
+export const DICTATE_TOKEN_PATH = "/opencode2/dictate/token";
+export const DICTATE_TRANSCRIBE_PATH = "/opencode2/dictate/transcribe";
+export const DICTATE_END_PATH = "/opencode2/dictate/end";
+/** Largest JSON body accepted by the dictation transcribe route (base64 audio). */
+export const DICTATE_BODY_LIMIT = 12 * 1024 * 1024;
+/** Largest decoded recording accepted from the dictation page. */
+export const DICTATE_AUDIO_MAX_BYTES = 8 * 1024 * 1024;
+
 /**
  * What a native client asks before it starts a call: which engines exist, which
  * transports each accepts, and whether the server holds a usable key for each.
@@ -359,10 +369,17 @@ export function planVoiceSession(input: {
  * the same string, so the second page would be blocked as "already used" and one
  * user's token would be another's. Measured by `scripts/voice-probe.mjs`.
  */
-export function voiceToken(password: string, nowMs: number, nonce?: string): string {
+export type VoiceTokenPurpose = "voice" | "dictate";
+
+export function voiceToken(
+  password: string,
+  nowMs: number,
+  nonce?: string,
+  purpose: VoiceTokenPurpose = "voice",
+): string {
   const exp = Math.floor((nowMs + VOICE_TOKEN_TTL_MS) / 1000);
   const unique = nonce ?? randomBytes(12).toString("hex");
-  return `${exp}.${unique}.${sign(password, `${exp}.${unique}`)}`;
+  return `${exp}.${unique}.${sign(password, `${exp}.${unique}.${purpose}`)}`;
 }
 
 /** The token's expiry in ms, or undefined when it is malformed. */
@@ -374,8 +391,13 @@ export function voiceTokenExpiryMs(token: string): number | undefined {
   return Number(expPart) * 1000;
 }
 
-/** True when `token` is well-formed, unexpired and signed for `password`. */
-export function verifyVoiceToken(token: string, password: string, nowMs: number): boolean {
+/** True when `token` is well-formed, unexpired and signed for `password` and purpose. */
+export function verifyVoiceToken(
+  token: string,
+  password: string,
+  nowMs: number,
+  purpose: VoiceTokenPurpose = "voice",
+): boolean {
   const expiry = voiceTokenExpiryMs(token);
   if (expiry === undefined || expiry <= nowMs) return false;
   const dot = token.indexOf(".");
@@ -385,7 +407,7 @@ export function verifyVoiceToken(token: string, password: string, nowMs: number)
   const expPart = token.slice(0, dot);
   const nonce = rest.slice(0, inner);
   const signature = rest.slice(inner + 1);
-  const expected = sign(password, `${expPart}.${nonce}`);
+  const expected = sign(password, `${expPart}.${nonce}.${purpose}`);
   const a = Buffer.from(signature, "utf8");
   const b = Buffer.from(expected, "utf8");
   return a.length === b.length && timingSafeEqual(a, b);
@@ -417,7 +439,7 @@ export function markVoiceTokenUsed(
 }
 
 export type VoiceQueueItem =
-  | { kind: "transcript"; role: "user" | "assistant"; text: string; at: number }
+  | { kind: "transcript"; role: "user" | "assistant"; text: string; raw?: true; at: number }
   /**
    * A spoken request to run. `text` is already the canonical delegation prompt
    * (built by `buildVoiceDelegation`), so whoever sends it does not rebuild it
@@ -476,6 +498,44 @@ export function voicePageUrl(base: string, token: string, model: string): string
 /** The page asset, resolved from the bundled `dist/` directory. */
 export function voicePagePath(distDir: string): string {
   return join(distDir, "..", "resources", "voice", "index.html");
+}
+
+/** The dictation page asset, resolved from the bundled `dist/` directory. */
+export function dictatePagePath(distDir: string): string {
+  return join(distDir, "..", "resources", "dictate", "index.html");
+}
+
+/** The URL the extension opens for a dictation page. */
+export function dictatePageUrl(base: string, token: string): string {
+  const url = new URL(`${base.replace(/\/+$/, "")}${DICTATE_PAGE_PATH}`);
+  url.searchParams.set("t", token);
+  return url.toString();
+}
+
+export interface DictationConfig {
+  model: { providerID: string; id: string };
+  language?: string;
+}
+
+/** Validate the body of POST /opencode2/dictate/token. */
+export function parseDictationConfigBody(value: unknown): DictationConfig | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as { model?: unknown; language?: unknown };
+  if (typeof record.model !== "object" || record.model === null || Array.isArray(record.model)) {
+    return undefined;
+  }
+  const model = record.model as { providerID?: unknown; id?: unknown };
+  if (typeof model.providerID !== "string" || !model.providerID.trim()) return undefined;
+  if (typeof model.id !== "string" || !model.id.trim()) return undefined;
+  const out: DictationConfig = {
+    model: { providerID: model.providerID.trim(), id: model.id.trim() },
+  };
+  if (record.language !== undefined) {
+    if (typeof record.language !== "string") return undefined;
+    const language = record.language.trim();
+    if (language) out.language = language;
+  }
+  return out;
 }
 
 /** The API key style upstream resolves: a stored key or the provider's env var. */

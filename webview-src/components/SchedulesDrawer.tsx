@@ -26,6 +26,8 @@ interface AutomationRow {
   lastRunAt?: number;
   lastOutcome?: string;
   trigger?: unknown;
+  timeout?: string;
+  actionKind?: "prompt" | "code" | "shell";
   running?: boolean;
   kind?: "automation" | "schedule";
 }
@@ -47,6 +49,9 @@ export function SchedulesDrawer({ sessionID, onClose }: Props) {
   const [kind, setKind] = useState<"automation" | "schedule" | undefined>(undefined);
   const [busyId, setBusyId] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [editing, setEditing] = useState<
+    { id: string; name: string; timeout: string; supportsTimeout: boolean } | null
+  >(null);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -91,14 +96,52 @@ export function SchedulesDrawer({ sessionID, onClose }: Props) {
     }
   };
 
+  const saveEdit = async (row: AutomationRow): Promise<void> => {
+    if (!editing || editing.id !== row.id) return;
+    const params: Record<string, unknown> = { id: row.id };
+    const name = editing.name.trim();
+    const originalName = row.name ?? "";
+    if (name !== originalName) {
+      if (!name) {
+        setError("an automation name cannot be empty");
+        return;
+      }
+      params.name = name;
+    }
+    if (editing.supportsTimeout) {
+      const timeout = editing.timeout.trim();
+      const originalTimeout = row.timeout ?? "";
+      if (timeout !== originalTimeout) params.timeout = timeout === "" ? false : timeout;
+    }
+    if (Object.keys(params).length === 1) {
+      setEditing(null);
+      return;
+    }
+    setBusyId(row.id);
+    setError(undefined);
+    try {
+      const res = await rpc.call<{ ok?: boolean; message?: string }>("schedules.update", params);
+      if (res?.ok === false) {
+        setError(res.message ?? "the daemon refused that change; it may already be gone");
+        return;
+      }
+      setEditing(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId(undefined);
+    }
+  };
+
   const createCommand = kind === "schedule" ? "/schedule" : "/automation";
 
   return (
     <Drawer title="Automations" onClose={onClose}>
       <div className="usage-hint">
         These run on the daemon's own timer, so they fire whether or not this window is open.
-        Creating one still happens through <code>{createCommand}</code>; this panel lists, pauses,
-        runs and removes them.
+        Creating one still happens through <code>{createCommand}</code>; this panel lists, edits,
+        pauses, runs and removes them.
       </div>
       {!available && (
         <div className="usage-hint">
@@ -124,45 +167,103 @@ export function SchedulesDrawer({ sessionID, onClose }: Props) {
               {row.nextDueAt ? ` · next ${whenTime(row.nextDueAt)}` : ""}
               {row.lastRunAt ? ` · last ${whenTime(row.lastRunAt)}` : ""}
               {row.lastOutcome ? ` · ${row.lastOutcome}` : ""}
+              {row.timeout ? ` · timeout ${row.timeout}` : ""}
               {row.running ? " · running now" : ""}
             </div>
-            <div className="settings-actions">
-              {kind === "automation" && (
+            {editing?.id === row.id ? (
+              <div className="settings-actions">
+                <input
+                  className="search"
+                  aria-label="Automation name"
+                  placeholder="name"
+                  value={editing.name}
+                  onChange={(e) =>
+                    setEditing((current) =>
+                      current ? { ...current, name: e.target.value } : current,
+                    )
+                  }
+                />
+                {editing.supportsTimeout && (
+                  <input
+                    className="search"
+                    aria-label="Automation timeout"
+                    placeholder="no limit; e.g. 10 minutes"
+                    value={editing.timeout}
+                    onChange={(e) =>
+                      setEditing((current) =>
+                        current ? { ...current, timeout: e.target.value } : current,
+                      )
+                    }
+                  />
+                )}
+                <button
+                  type="button"
+                  className="chip primary"
+                  disabled={busyId === row.id}
+                  onClick={() => void saveEdit(row)}
+                >
+                  save
+                </button>
+                <button type="button" className="chip" onClick={() => setEditing(null)}>
+                  cancel
+                </button>
+              </div>
+            ) : (
+              <div className="settings-actions">
+                {kind === "automation" && (
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={busyId === row.id}
+                    onClick={() =>
+                      setEditing({
+                        id: row.id,
+                        name: row.name ?? "",
+                        timeout: row.timeout ?? "",
+                        supportsTimeout: row.actionKind === "code" || row.actionKind === "shell",
+                      })
+                    }
+                  >
+                    edit
+                  </button>
+                )}
+                {kind === "automation" && (
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={busyId === row.id || row.running === true}
+                    title="Run this automation now; its schedule does not move"
+                    onClick={() => void act(row.id, "run")}
+                  >
+                    {row.running ? "running" : "run now"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="chip"
-                  disabled={busyId === row.id || row.running === true}
-                  title="Run this automation now; its schedule does not move"
-                  onClick={() => void act(row.id, "run")}
+                  disabled={busyId === row.id}
+                  onClick={() => void act(row.id, "pause")}
                 >
-                  {row.running ? "running" : "run now"}
+                  pause
                 </button>
-              )}
-              <button
-                type="button"
-                className="chip"
-                disabled={busyId === row.id}
-                onClick={() => void act(row.id, "pause")}
-              >
-                pause
-              </button>
-              <button
-                type="button"
-                className="chip"
-                disabled={busyId === row.id}
-                onClick={() => void act(row.id, "resume")}
-              >
-                resume
-              </button>
-              <button
-                type="button"
-                className="chip"
-                disabled={busyId === row.id}
-                onClick={() => void act(row.id, "remove")}
-              >
-                remove
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={busyId === row.id}
+                  onClick={() => void act(row.id, "resume")}
+                >
+                  resume
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={busyId === row.id}
+                  onClick={() => void act(row.id, "remove")}
+                >
+                  remove
+                </button>
+              </div>
+            )}
           </div>
         ))
       )}

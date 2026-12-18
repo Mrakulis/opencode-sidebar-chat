@@ -25,6 +25,9 @@ import {
   voiceModelsIn,
   voicePagePath,
   voicePageUrl,
+  dictatePagePath,
+  dictatePageUrl,
+  parseDictationConfigBody,
   voiceToken,
   voiceTokenExpiryMs,
   VOICE_ENGINES,
@@ -36,6 +39,30 @@ import { matchVoiceRoute } from "../src/companionVoiceRoutes";
 
 const NOW = 1_700_000_000_000;
 const PASSWORD = "companion-secret";
+
+test("voice and dictation tokens are purpose-separated", () => {
+  const voice = voiceToken(PASSWORD, NOW, "nonce-1", "voice");
+  const dictate = voiceToken(PASSWORD, NOW, "nonce-2", "dictate");
+  assert.equal(verifyVoiceToken(voice, PASSWORD, NOW, "voice"), true);
+  assert.equal(verifyVoiceToken(voice, PASSWORD, NOW, "dictate"), false);
+  assert.equal(verifyVoiceToken(dictate, PASSWORD, NOW, "dictate"), true);
+  assert.equal(verifyVoiceToken(dictate, PASSWORD, NOW, "voice"), false);
+  assert.equal(verifyVoiceToken(voice, PASSWORD, NOW), true, "default purpose stays voice");
+});
+
+test("dictation config and page helpers validate model and build URL", () => {
+  assert.deepEqual(
+    parseDictationConfigBody({ model: { providerID: "openai", id: "whisper" }, language: "en" }),
+    { model: { providerID: "openai", id: "whisper" }, language: "en" },
+  );
+  assert.equal(parseDictationConfigBody({}), undefined);
+  assert.equal(parseDictationConfigBody({ model: { providerID: "", id: "x" } }), undefined);
+  assert.equal(parseDictationConfigBody({ model: { providerID: "a", id: "b" }, language: 3 }), undefined);
+  assert.match(dictatePagePath("dist"), /resources[\\/]dictate[\\/]index\.html$/);
+  const url = new URL(dictatePageUrl("http://127.0.0.1:12421/", "tok"));
+  assert.equal(url.pathname, "/opencode2/dictate");
+  assert.equal(url.searchParams.get("t"), "tok");
+});
 
 test("engine lookup accepts a bare family and its versions, and nothing else", () => {
   assert.equal(voiceEngineFor("gpt-realtime")?.provider, "openai");
@@ -341,6 +368,7 @@ interface Harness {
   transcripts: string[];
   delegations: VoiceDelegationItem[];
   ends: string[];
+  endModes: Array<string | undefined>;
   pending: VoiceQueueItem[][];
   next: () => Promise<void>;
   timers: number;
@@ -350,6 +378,7 @@ function harness(overrides: Partial<VoiceServiceDeps> = {}): Harness {
   const transcripts: string[] = [];
   const delegations: VoiceDelegationItem[] = [];
   const ends: string[] = [];
+  const endModes: Array<string | undefined> = [];
   const pending: VoiceQueueItem[][] = [];
   const timers: Array<() => void> = [];
   let clock = NOW;
@@ -361,12 +390,17 @@ function harness(overrides: Partial<VoiceServiceDeps> = {}): Harness {
     companionBaseUrl: async () => "http://127.0.0.1:12421",
     sessionConfigJson: () => "",
     mintToken: async () => ({ token: "tok", ttlMs: VOICE_TOKEN_TTL_MS }),
+    mintDictation: async () => ({ token: "dtok", ttlMs: VOICE_TOKEN_TTL_MS }),
+    dictatePageUrl,
     drain: async () => (pending.length > 0 ? pending.shift() : []),
     open: async () => undefined,
     log: { info: () => undefined, debug: () => undefined, error: () => undefined },
     onTranscript: (text) => transcripts.push(text),
     onDelegation: (delegation) => delegations.push(delegation),
-    onEnd: (reason) => ends.push(reason),
+    onEnd: (reason, mode) => {
+      ends.push(reason);
+      endModes.push(mode);
+    },
     now: () => clock,
     setTimer: (fn) => {
       timers.push(fn);
@@ -381,6 +415,7 @@ function harness(overrides: Partial<VoiceServiceDeps> = {}): Harness {
     transcripts,
     delegations,
     ends,
+    endModes,
     pending,
     timers: timers.length,
     // Drive the most recently armed timer.
@@ -555,6 +590,65 @@ test("three unanswered drains in a row give up, and one answer resets the count"
   await flaky.service.poll();
   assert.deepEqual(flaky.ends, ["lost"]);
   assert.equal(flaky.service.watching, false);
+});
+
+test("dictate() opens the dictation page, stages raw text, and ends in dictate mode", async () => {
+  const opened: string[] = [];
+  const seen: unknown[] = [];
+  const h = harness({
+    mintDictation: async (config) => {
+      seen.push(config);
+      return { token: "dtok", ttlMs: VOICE_TOKEN_TTL_MS };
+    },
+    open: async (url) => void opened.push(url),
+  });
+  const result = await h.service.dictate({ model: { providerID: "openai", id: "whisper" } });
+  assert.deepEqual(result, { kind: "ok" });
+  assert.deepEqual(seen, [{ model: { providerID: "openai", id: "whisper" } }]);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0] ?? "", /\/opencode2\/dictate\?t=dtok$/);
+  assert.equal(JSON.stringify(result).includes("dtok"), false);
+  assert.equal(h.service.watching, true);
+
+  h.pending.push([
+    { kind: "transcript", role: "user", text: "hello dictated words", raw: true, at: NOW },
+    { kind: "transcript", role: "user", text: "voice words", at: NOW },
+  ]);
+  await h.service.poll();
+  assert.deepEqual(h.transcripts, ["hello dictated words\nYou: voice words"]);
+
+  h.pending.push([{ kind: "end", at: NOW }]);
+  await h.service.poll();
+  assert.deepEqual(h.ends, ["ended"]);
+  assert.deepEqual(h.endModes, ["dictate"]);
+  assert.equal(h.service.watching, false);
+});
+
+test("dictate() refuses without a companion, without a mint, on open failure, or while busy", async () => {
+  let opened = 0;
+  const noBase = harness({ companionBaseUrl: async () => undefined, open: async () => void (opened += 1) });
+  assert.match(
+    (await noBase.service.dictate({ model: { providerID: "o", id: "w" } })).kind === "unavailable"
+      ? ((await noBase.service.dictate({ model: { providerID: "o", id: "w" } })) as { reason: string }).reason
+      : "",
+    /companion/i,
+  );
+  const noMint = harness({ mintDictation: async () => undefined, open: async () => void (opened += 1) });
+  assert.equal((await noMint.service.dictate({ model: { providerID: "o", id: "w" } })).kind, "unavailable");
+  const badOpen = harness({
+    open: async () => {
+      throw new Error("no browser");
+    },
+  });
+  const failure = await badOpen.service.dictate({ model: { providerID: "o", id: "w" } });
+  assert.match(failure.kind === "unavailable" ? failure.reason : "", /no browser/);
+  assert.equal(opened, 0);
+
+  const busy = harness();
+  await busy.service.dictate({ model: { providerID: "o", id: "w" } });
+  const second = await busy.service.dictate({ model: { providerID: "o", id: "w" } });
+  assert.equal(second.kind, "unavailable");
+  busy.service.stop();
 });
 
 test("the watch has a hard deadline", async () => {

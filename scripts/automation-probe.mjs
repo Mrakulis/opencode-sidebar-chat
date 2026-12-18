@@ -241,6 +241,33 @@ try {
       );
     }
 
+    if (String(info.version ?? "").localeCompare("2.6.0", undefined, { numeric: true }) >= 0) {
+      const renamed = await call("PATCH", `/api/experimental/automation/${encodeURIComponent(id)}`, {
+        name: "probe automation renamed",
+      });
+      check("PATCH name answers 200", renamed.status === 200, `status ${renamed.status}`);
+      const afterRename = await call(
+        "GET",
+        `/api/experimental/automation?directory=${encodeURIComponent(workspace)}`,
+      );
+      const renamedRow = rowsOf(afterRename).find((r) => r?.id === id);
+      check(
+        "renamed automation is listed with the new name",
+        renamedRow?.name === "probe automation renamed",
+        String(renamedRow?.name),
+      );
+      const promptTimeout = await call(
+        "PATCH",
+        `/api/experimental/automation/${encodeURIComponent(id)}`,
+        { timeout: "1 minute" },
+      );
+      check(
+        "PATCH timeout on a prompt action is refused",
+        promptTimeout.status === 400,
+        `status ${promptTimeout.status}`,
+      );
+    }
+
     const paused = await call("POST", `/api/experimental/automation/${encodeURIComponent(id)}/pause`);
     check("pause answers 200", paused.status === 200, `status ${paused.status}`);
     const resumed = await call("POST", `/api/experimental/automation/${encodeURIComponent(id)}/resume`);

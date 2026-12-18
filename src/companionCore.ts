@@ -56,6 +56,7 @@ import {
   createVoiceState,
   drainVoiceQueue,
   matchVoiceRoute,
+  mintDictationToken,
   mintVoiceToken,
   parseVoiceMintBody,
   serveVoiceRoute,
@@ -64,12 +65,15 @@ import {
 } from "./companionVoiceRoutes";
 import { BodyTooLargeError, readJsonBody } from "./companionHttp";
 import {
+  DICTATE_TOKEN_PATH,
   VOICE_MODELS_PATH,
   VOICE_PENDING_PATH,
   VOICE_TOKEN_PATH,
   describeVoiceModels,
+  parseDictationConfigBody,
   parseVoiceModelsAnswer,
   voiceCredentialProviders,
+  type DictationConfig,
   type VoiceModelsAnswer,
   type VoiceQueueItem,
 } from "./voice";
@@ -119,6 +123,8 @@ export interface CompanionHostDeps {
    * routes, which then answer a clear 500 instead of throwing.
    */
   voicePagePath?: string;
+  /** Absolute path of `resources/dictate/index.html` (2.6.0 transcription page). */
+  dictatePagePath?: string;
   /** Start the shared background daemon (`<cli> serve --service`). */
   startDaemon?: () => Promise<void>;
   /**
@@ -454,6 +460,20 @@ async function companionJsonCall(
     ...(body === undefined ? {} : { body }),
   });
   return answer?.body;
+}
+
+/** Mint a dictation token in the detached companion. */
+export async function mintDictationOverHttp(
+  cfg: ListenConfig,
+  config: DictationConfig,
+  timeoutMs = 4000,
+): Promise<CompanionVoiceMint | undefined> {
+  const parsed = await companionJsonCall(cfg, DICTATE_TOKEN_PATH, "POST", timeoutMs, config);
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const record = parsed as { token?: unknown; ttlMs?: unknown };
+  if (typeof record.token !== "string" || !record.token) return undefined;
+  if (typeof record.ttlMs !== "number") return undefined;
+  return { token: record.token, ttlMs: record.ttlMs };
 }
 
 /** Mint a voice token in the detached companion. */
@@ -1109,6 +1129,14 @@ export class CompanionServer {
     );
   }
 
+  /** Mint a purpose-bound dictation token carrying the chosen model. */
+  mintDictation(config: DictationConfig): CompanionVoiceMint {
+    return mintDictationToken(
+      { password: this.activeConfig?.password ?? "", state: this.voiceState },
+      config,
+    );
+  }
+
   /**
    * Drain what the voice page reported. Draining, not reading, so a poll that
    * repeats (or an extension reload) cannot insert the same transcript into the
@@ -1222,6 +1250,7 @@ export class CompanionServer {
     return {
       password: this.activeConfig?.password ?? "",
       pagePath: this.deps.voicePagePath ?? "",
+      ...(this.deps.dictatePagePath ? { dictatePagePath: this.deps.dictatePagePath } : {}),
       state: this.voiceState,
       forward: (path, body) => this.forwardVoiceSession(path, body),
       log: this.deps.log,
@@ -1526,6 +1555,46 @@ export class CompanionServer {
     // Lets the phone start the daemon the same way the Start button does.
     // Mint a pairing code (authenticated): the drawer's RPC calls this, and in
     // global mode the RPC reaches the detached host through this same route.
+    if (pathname === DICTATE_TOKEN_PATH) {
+      if (req.method !== "POST") {
+        setCorsHeaders();
+        res.writeHead(405, { "Content-Type": "text/plain", Allow: "POST" });
+        res.end(`Method Not Allowed: POST ${DICTATE_TOKEN_PATH}`);
+        return;
+      }
+      setCorsHeaders();
+      let minted: { token: string; ttlMs: number } | undefined;
+      try {
+        const body = await readJsonBody(req, 16 * 1024);
+        const config = parseDictationConfigBody(body);
+        if (!config) {
+          res.writeHead(400, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(
+            JSON.stringify({
+              _tag: "InvalidRequestError",
+              message: "A dictation token needs a model { providerID, id }.",
+            }),
+          );
+          return;
+        }
+        minted = this.mintDictation(config);
+      } catch (error) {
+        res.writeHead(error instanceof BodyTooLargeError ? 413 : 400, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        res.end(
+          JSON.stringify({
+            _tag: "InvalidRequestError",
+            message: "Malformed dictation token request.",
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(minted));
+      return;
+    }
     if (pathname === VOICE_TOKEN_PATH) {
       // Authenticated, extension-only: the page cannot reach this, and must not
       // (minting is what a compromised page would want). In global mode the

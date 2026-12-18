@@ -19,8 +19,8 @@ import {
 import { registrationFiles } from "./flatpak";
 import { Log } from "./log";
 import { type ListenConfig } from "./listenConfig";
-import { voicePagePath } from "./voice";
-import type { VoiceQueueItem } from "./voice";
+import { dictatePagePath, voicePagePath } from "./voice";
+import type { DictationConfig, VoiceQueueItem } from "./voice";
 
 /**
  * Read the companion server settings. All six fields live under the
@@ -73,6 +73,7 @@ export class ExtensionServer implements vscode.Disposable {
       // The optional voice page: a static asset of this extension, resolved from
       // the bundle (dist/) so in-process and detached hosts find the same file.
       voicePagePath: voicePagePath(__dirname),
+      dictatePagePath: dictatePagePath(__dirname),
       // The tunnel identity (token, key, cert) lives in global storage, never
       // in the user's home directory.
       tunnelHome,
@@ -115,6 +116,11 @@ export class ExtensionServer implements vscode.Disposable {
   /** Mint the optional voice page's token (see `CompanionServer.mintVoice`). */
   mintVoice(session?: Record<string, unknown>): CompanionVoiceMint {
     return this.core.mintVoice(session);
+  }
+
+  /** Mint a purpose-bound dictation token (see `CompanionServer.mintDictation`). */
+  mintDictation(config: DictationConfig): CompanionVoiceMint {
+    return this.core.mintDictation(config);
   }
 
   /** Drain what the voice page reported (see `CompanionServer.drainVoice`). */

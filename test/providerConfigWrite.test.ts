@@ -167,6 +167,21 @@ describe("mergeProviderSettings", () => {
     assert.deepEqual(legacy.a?.models?.m1?.options, { encoding: "gzip" });
   });
 
+  it("writes discovery at the provider entry root, clears with null, and leaves it when undefined", () => {
+    const base = {
+      providers: { acme: { settings: { timeout: 1000 }, discovery: { format: "openai" } } },
+    };
+    assert.deepEqual(mergeProviderSettings(base, "acme", {}, {}, { format: "litellm" }), {
+      providers: { acme: { settings: { timeout: 1000 }, discovery: { format: "litellm" } } },
+    });
+    assert.deepEqual(mergeProviderSettings(base, "acme", {}, {}, null), {
+      providers: { acme: { settings: { timeout: 1000 } } },
+    });
+    assert.deepEqual(mergeProviderSettings(base, "acme", { timeout: 2000 }, {}), {
+      providers: { acme: { settings: { timeout: 2000 }, discovery: { format: "openai" } } },
+    });
+  });
+
   it("prefers a V2 entry when both keys define the same provider", () => {
     const base = {
       provider: { a: { options: { baseURL: "http://x" } } },

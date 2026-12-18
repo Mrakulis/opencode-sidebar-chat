@@ -1,0 +1,49 @@
+/**
+ * Validation for the 2.6.0 in-place automation edit (`PATCH
+ * /api/experimental/automation/{id}`).
+ *
+ * The panel edits only the safe metadata fields: a display name and the
+ * optional timeout for code/shell actions. Trigger and action authoring stay
+ * with `/automation`; timeout is cleared with `false`, matching the upstream
+ * update contract.
+ */
+
+export interface AutomationUpdatePatch {
+  name?: string;
+  timeout?: string | false;
+}
+
+export interface AutomationUpdate {
+  id: string;
+  patch: AutomationUpdatePatch;
+}
+
+export function buildAutomationUpdate(params: unknown): AutomationUpdate {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    throw new Error("rpc: automation update requires an object");
+  }
+  const p = params as Record<string, unknown>;
+  const id = typeof p.id === "string" ? p.id.trim() : "";
+  if (!id) throw new Error("rpc: automation update requires a non-empty 'id'");
+  const patch: AutomationUpdatePatch = {};
+  if (p.name !== undefined) {
+    if (typeof p.name !== "string" || p.name.trim().length === 0) {
+      throw new Error("rpc: automation 'name' must be a non-empty string");
+    }
+    patch.name = p.name.trim();
+  }
+  if (p.timeout !== undefined) {
+    if (p.timeout !== false) {
+      if (typeof p.timeout !== "string" || p.timeout.trim().length === 0) {
+        throw new Error("rpc: automation 'timeout' must be a duration string or false");
+      }
+      patch.timeout = p.timeout.trim();
+    } else {
+      patch.timeout = false;
+    }
+  }
+  if (Object.keys(patch).length === 0) {
+    throw new Error("rpc: automation update needs 'name' or 'timeout'");
+  }
+  return { id, patch };
+}

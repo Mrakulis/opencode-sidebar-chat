@@ -7,6 +7,7 @@ import { canonicalizeDirectory, planWorkspaceFile } from "./directory";
 import { attachmentDir, pruneAttachmentDir } from "./attachmentTemp";
 import { launchSubagent } from "./subagentLaunch";
 import { composeBtwPrompt } from "./btwPrompt";
+import { buildPromptSendInput } from "./promptSend";
 import {
   PREVIEW_TEXT_MAX_BYTES,
   planAttachmentPreview,
@@ -23,8 +24,18 @@ import {
 import { AgentFileDecorations } from "./fileDecorations";
 import { ArtifactPreviewPanel } from "./artifactPanel";
 import { automationRows, scheduleRows } from "./automationRows";
+import { buildAutomationUpdate } from "./automationUpdate";
+import { readProviderDiscovery, validateDiscoveryInput } from "./providerDiscovery";
 import { normalizeContextUsage } from "./contextUsage";
 import { secretRows } from "./secretRows";
+import {
+  assetCacheDir,
+  normalizeSessionAssets,
+  parseAssetListParams,
+  parseAssetListResponse,
+  type SessionAssetRow,
+} from "./sessionAssets";
+import { openSessionAsset } from "./sessionAssetOpen";
 import { composeArtifactHtml } from "./artifactPreview";
 import { resolveCli as resolveCliImpl } from "./cli";
 import { readGoUsage } from "./goUsage";
@@ -35,7 +46,12 @@ import type { CompanionHostSupervisor } from "./companionHost";
 import type { AutostartManager } from "./autostartManager";
 import { autostartActions, describeAutostart } from "./companionAutostart";
 import { readListenConfig, readListenGlobal } from "./extensionServer";
-import { mintPairOverHttp, mintVoiceOverHttp, drainVoiceOverHttp } from "./companionCore";
+import {
+  mintPairOverHttp,
+  mintVoiceOverHttp,
+  mintDictationOverHttp,
+  drainVoiceOverHttp,
+} from "./companionCore";
 import { isSettingKey, validateSettingValue } from "./protocol";
 import { copyableSelection } from "./selectionText";
 import { prefixedApiUrl } from "./serviceCompat";
@@ -55,8 +71,19 @@ import {
 } from "./protocol";
 import type { CliUpdateService } from "./cliUpdateService";
 import { VoiceService, describeError } from "./voiceService";
-import { voiceCredentialProviders, type VoiceQueueItem } from "./voice";
-import { lastAssistantText } from "./voiceSpeak";
+import {
+  dictatePageUrl,
+  voiceCredentialProviders,
+  type DictationConfig,
+  type VoiceQueueItem,
+} from "./voice";
+import { lastAssistantText, speakableText } from "./voiceSpeak";
+import {
+  buildSpeechBody,
+  parseModelRef,
+  resolveSpeechModel,
+  speechErrorText,
+} from "./speech";
 import type { PtyBridge } from "./ptyBridge";
 import { pickConfigPath, readConfigForMerge, type ConfigScope } from "./configDoc";
 import {
@@ -123,6 +150,8 @@ export function createRpcDispatcher(
    * the selection can change between the menu opening and the click.
    */
   let lastSelection = "";
+  /** Recent asset rows per session; assets.open still falls back to paging. */
+  const assetListCache = new Map<string, { at: number; rows: SessionAssetRow[] }>();
   const getSelectedText = (): string | undefined => copyableSelection(lastSelection);
   /** Serialize config read-merge-write saves so two callers cannot drop one change. */
   let configWriteChain: Promise<void> = Promise.resolve();
@@ -199,6 +228,64 @@ export function createRpcDispatcher(
   const daemonJson = (apiPath: string): Promise<unknown> => daemonCall("GET", apiPath);
 
   /**
+   * Authenticated daemon request that keeps the HTTP status and body bytes.
+   * Used by routes added after the locked client (automation PATCH, session
+   * assets, speech/transcription) where 404 vs 503 vs 4xx matters to the UI or
+   * the response is binary. Network failure resolves undefined.
+   */
+  const daemonFetchRaw = async (
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    apiPath: string,
+    body?: unknown,
+    opts?: { timeoutMs?: number; maxBytes?: number },
+  ): Promise<{ status: number; ok: boolean; contentType: string; bytes: Buffer } | undefined> => {
+    const endpoint = controller.endpoint;
+    if (!endpoint) return undefined;
+    let res: Response;
+    try {
+      res = await fetch(prefixedApiUrl(endpoint.url, apiPath), {
+        method,
+        headers: {
+          ...(endpoint.headers ?? {}),
+          accept: "application/json, */*",
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(opts?.timeoutMs ?? 8_000),
+      });
+    } catch {
+      return undefined;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(await res.arrayBuffer());
+    } catch {
+      return undefined;
+    }
+    const cap = opts?.maxBytes ?? 16 * 1024 * 1024;
+    if (bytes.byteLength > cap) {
+      throw new Error(`daemon response exceeded ${cap} bytes`);
+    }
+    return {
+      status: res.status,
+      ok: res.ok,
+      contentType: res.headers.get("content-type") ?? "",
+      bytes,
+    };
+  };
+
+  const rawErrorMessage = (bytes: Buffer): string | undefined => {
+    try {
+      const parsed = JSON.parse(bytes.toString("utf8")) as { message?: unknown };
+      return typeof parsed.message === "string" && parsed.message.trim()
+        ? parsed.message.trim()
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
    * One authenticated GET answered as raw text. Skill files come back as
    * bytes (`ExperimentalSkillFileOutput` is a `Uint8Array`), and `daemonCall`
    * would try to JSON-parse a markdown body and report it missing.
@@ -254,6 +341,13 @@ export function createRpcDispatcher(
     if (readListenGlobal() && supervisor) return await drainVoiceOverHttp(cfg);
     return companion?.drainVoice();
   };
+  const dictationMint = async (
+    config: DictationConfig,
+  ): Promise<{ token: string; ttlMs: number } | undefined> => {
+    const cfg = readListenConfig();
+    if (readListenGlobal() && supervisor) return await mintDictationOverHttp(cfg, config);
+    return companion?.mintDictation(config);
+  };
   const voice = new VoiceService({
     enabled: () =>
       vscode.workspace.getConfiguration("opencode2").get<boolean>("voice.enabled", false),
@@ -283,6 +377,8 @@ export function createRpcDispatcher(
     sessionConfigJson: () =>
       vscode.workspace.getConfiguration("opencode2").get<string>("voice.session", ""),
     mintToken: voiceMint,
+    mintDictation: dictationMint,
+    dictatePageUrl,
     drain: voiceDrain,
     open: async (url) => {
       // `asExternalUri` first: in a remote or Codespaces window the companion
@@ -578,54 +674,7 @@ export function createRpcDispatcher(
   /** Conversation: messages, prompts, models, agents, permissions, references. */
   const conversationHandlers: HandlerMap = {
     "messages.list": (p) => api.messages(str(p, "sessionID")),
-    "prompt.send": (p) => {
-      const rawFiles = p.files as unknown;
-      let files:
-        | Array<{
-            uri: string;
-            name?: string;
-            description?: string;
-            mention?: { start: number; end: number; text: string };
-          }>
-        | undefined;
-      if (Array.isArray(rawFiles)) {
-        files = rawFiles
-          .filter(
-            (f): f is Record<string, unknown> =>
-              typeof f === "object" &&
-              f !== null &&
-              typeof (f as Record<string, unknown>).uri === "string",
-          )
-          .map((f) => {
-            const rec = f as Record<string, unknown>;
-            // Strip local `id`/`preview` fields and validate the V2 wire shape
-            // (`PromptInput.FileAttachment`): uri + optional name/description/mention.
-            const m = rec.mention as { start?: unknown; end?: unknown; text?: unknown } | undefined;
-            const mention =
-              m &&
-              typeof m.start === "number" &&
-              typeof m.end === "number" &&
-              typeof m.text === "string"
-                ? { start: m.start, end: m.end, text: m.text }
-                : undefined;
-            return {
-              uri: rec.uri as string,
-              ...(typeof rec.name === "string" ? { name: rec.name } : {}),
-              ...(typeof rec.description === "string" ? { description: rec.description } : {}),
-              ...(mention ? { mention } : {}),
-            };
-          });
-        if (files.length === 0) files = undefined;
-      }
-      const text = typeof p.text === "string" ? p.text : "";
-      if (!text && !files) throw new Error("rpc: missing 'text' or 'files'");
-      return api.prompt({
-        sessionID: str(p, "sessionID"),
-        text,
-        ...(files ? { files } : {}),
-        delivery: p.delivery === "steer" || p.delivery === "queue" ? p.delivery : undefined,
-      });
-    },
+    "prompt.send": (p) => api.prompt(buildPromptSendInput(p)),
     "prompt.interrupt": async (p) => {
       const sessionID = str(p, "sessionID");
       await api.interrupt(sessionID);
@@ -908,6 +957,24 @@ export function createRpcDispatcher(
       return { ok: res !== undefined };
     },
     /**
+     * Edit an automation in place (2.6.0): name and/or timeout only.
+     * Timeout is a positive duration string or false to clear; prompt actions
+     * reject it server-side, and the drawer hides that field for them.
+     */
+    "schedules.update": async (p) => {
+      const update = buildAutomationUpdate(p);
+      const raw = await daemonFetchRaw(
+        "PATCH",
+        `/api/experimental/automation/${encodeURIComponent(update.id)}`,
+        update.patch,
+        { timeoutMs: 15_000 },
+      );
+      if (!raw) return { ok: false, message: "The service did not answer." };
+      if (raw.ok) return { ok: true };
+      const message = rawErrorMessage(raw.bytes);
+      return { ok: false, ...(message ? { message } : {}) };
+    },
+    /**
      * Background jobs the daemon knows about (2.2.6's `/api/experimental/job`).
      *
      * This is the only route that can *list* work rather than stream its events,
@@ -1012,6 +1079,138 @@ export function createRpcDispatcher(
       }
       await vscode.env.openExternal(parsed);
       return true;
+    },
+    "assets.list": async (p) => {
+      const params = parseAssetListParams(p);
+      const query = new URLSearchParams({ counts: "true" });
+      if (params.type) query.set("type", params.type);
+      if (params.source) query.set("source", params.source);
+      if (params.limit !== undefined) query.set("limit", String(params.limit));
+      if (params.cursor) query.set("cursor", params.cursor);
+      const apiPath = `/api/experimental/session/${encodeURIComponent(params.sessionID)}/asset?${query.toString()}`;
+      const raw = await daemonFetchRaw("GET", apiPath, undefined, { timeoutMs: 15_000 });
+      if (!raw) {
+        return {
+          available: false,
+          reason: "unreachable",
+          message: "The OpenCode service did not answer.",
+        };
+      }
+      const result = parseAssetListResponse(raw.status, raw.bytes.toString("utf8"));
+      if (result.available) {
+        assetListCache.set(params.sessionID, { at: Date.now(), rows: result.rows });
+      }
+      return result;
+    },
+    "assets.open": async (p) => {
+      const sessionID = str(p, "sessionID");
+      const assetID = str(p, "assetID");
+      const findAsset = async (): Promise<SessionAssetRow | undefined> => {
+        const cached = assetListCache.get(sessionID);
+        const hit = cached?.rows.find((row) => row.id === assetID);
+        if (hit) return hit;
+        let cursor: string | undefined;
+        for (let page = 0; page < 50; page += 1) {
+          const query = new URLSearchParams({ counts: "true", limit: "100" });
+          if (cursor) query.set("cursor", cursor);
+          const raw = await daemonFetchRaw(
+            "GET",
+            `/api/experimental/session/${encodeURIComponent(sessionID)}/asset?${query.toString()}`,
+            undefined,
+            { timeoutMs: 15_000 },
+          );
+          if (!raw?.ok) break;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(raw.bytes.toString("utf8"));
+          } catch {
+            parsed = undefined;
+          }
+          const normalized = normalizeSessionAssets(parsed);
+          const found = normalized.rows.find((row) => row.id === assetID);
+          if (found) return found;
+          if (!normalized.cursor) break;
+          cursor = normalized.cursor;
+        }
+        return undefined;
+      };
+      return openSessionAsset(
+        { sessionID, assetID },
+        {
+          findAsset: async () => findAsset(),
+          cacheDir: () => assetCacheDir(),
+          exists: async (filePath) => {
+            try {
+              return (await fs.promises.stat(filePath)).isFile();
+            } catch {
+              return false;
+            }
+          },
+          downloadBlob: async (row, dest) => {
+            try {
+              const endpoint = controller.endpoint;
+              if (!endpoint) {
+                return { ok: false as const, message: "The OpenCode service is not connected." };
+              }
+              const res = await fetch(
+                prefixedApiUrl(
+                  endpoint.url,
+                  `/api/experimental/blob/${encodeURIComponent(row.blobID)}/content`,
+                ),
+                {
+                  headers: { ...(endpoint.headers ?? {}) },
+                  signal: AbortSignal.timeout(60_000),
+                },
+              );
+              if (!res.ok || !res.body) {
+                return {
+                  ok: false as const,
+                  message: `The daemon answered HTTP ${res.status} for this asset.`,
+                };
+              }
+              await fs.promises.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+              const temp = `${dest}.${process.pid}.${Date.now().toString(36)}.part`;
+              const handle = await fs.promises.open(temp, "w");
+              let total = 0;
+              try {
+                const reader = res.body.getReader();
+                for (;;) {
+                  const chunk = await reader.read();
+                  if (chunk.done) break;
+                  total += chunk.value.byteLength;
+                  if (total > 128 * 1024 * 1024) {
+                    await reader.cancel();
+                    throw new Error("asset exceeds the 128 MiB cache limit");
+                  }
+                  await handle.write(chunk.value);
+                }
+              } catch (error) {
+                await handle.close();
+                await fs.promises.unlink(temp).catch(() => undefined);
+                return {
+                  ok: false as const,
+                  message: error instanceof Error ? error.message : String(error),
+                };
+              }
+              await handle.close();
+              await fs.promises.rename(temp, dest);
+              return { ok: true as const };
+            } catch (error) {
+              return {
+                ok: false as const,
+                message: error instanceof Error ? error.message : String(error),
+              };
+            }
+          },
+          statFile: async (filePath) => {
+            const stats = await fs.promises.stat(filePath);
+            return { isFile: () => stats.isFile() };
+          },
+          openFile: async (filePath) => {
+            await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(filePath));
+          },
+        },
+      );
     },
     "jobs.list": async (p) => {
       const query = new URLSearchParams();
@@ -1594,11 +1793,13 @@ export function createRpcDispatcher(
      */
     "providers.settings": async (p) => {
       const providerID = str(p, "providerID");
-      const [settings, models] = await Promise.all([
+      const [settings, models, layers] = await Promise.all([
         api.providerSettings(providerID),
         api.providerModels(providerID).catch(() => []),
+        api.configGet().catch(() => ({})),
       ]);
-      return { settings, models };
+      const discovery = readProviderDiscovery(layers, providerID);
+      return { settings, models, ...(discovery ? { discovery } : {}) };
     },
     /**
      * Save provider/model settings. There is no write route in the client
@@ -1611,6 +1812,8 @@ export function createRpcDispatcher(
       const providerID = str(p, "providerID");
       const rawSettings = (p.settings ?? {}) as Record<string, unknown>;
       const rawModels = (p.models ?? {}) as Record<string, unknown>;
+      const discovery =
+        p.discovery === undefined ? undefined : validateDiscoveryInput(p.discovery);
 
       const provider: ProviderSettingsPatch = {};
       for (const key of ["timeout", "headerTimeout", "chunkTimeout"] as const) {
@@ -1709,7 +1912,7 @@ export function createRpcDispatcher(
             `the config at ${writePath} is not valid JSON; fix it before saving settings`,
           );
         }
-        const next = mergeProviderSettings(parsed, providerID, provider, models);
+        const next = mergeProviderSettings(parsed, providerID, provider, models, discovery);
         await fs.promises.mkdir(path.dirname(writePath), { recursive: true });
         const tmp = configTempPath(writePath);
         await fs.promises.writeFile(tmp, serializeConfig(next), "utf8");
@@ -2413,6 +2616,57 @@ export function createRpcDispatcher(
      * The daemon injects the text into the provider session, so this never
      * needs the page's token and never touches the browser tab.
      */
+    "speech.catalog": () => api.speechModels(),
+    /**
+     * Generate spoken audio with the daemon's 2.6.0 speech route. Text comes
+     * from the request or from the active session's latest assistant reply;
+     * the first speech model is used when the caller does not choose one.
+     */
+    "speech.speak": async (p) => {
+      const sessionID = optStr(p, "sessionID");
+      let text = typeof p.text === "string" ? p.text.trim() : "";
+      if (!text && sessionID) {
+        text = lastAssistantText(await api.messages(sessionID), 8000) ?? "";
+      }
+      if (!text) throw new Error("No text to read aloud.");
+      text = speakableText(text, 8000);
+      const catalog = await api.speechModels();
+      const requested = parseModelRef(p.model);
+      const model = resolveSpeechModel(catalog.speech, requested);
+      if (!model) {
+        throw new Error(
+          requested
+            ? "That speech model is not available on this daemon."
+            : "No speech model is available on this daemon. Configure a provider with a speech model first.",
+        );
+      }
+      const voice = typeof p.voice === "string" ? p.voice.trim() : "";
+      const raw = await daemonFetchRaw(
+        "POST",
+        "/api/experimental/generate/speech",
+        buildSpeechBody(model, text, voice || undefined),
+        { timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024 },
+      );
+      if (!raw) throw new Error("The OpenCode service did not answer.");
+      if (!raw.ok) throw new Error(speechErrorText(raw.status, raw.bytes.toString("utf8")));
+      if (raw.bytes.byteLength === 0) throw new Error("The speech service returned no audio.");
+      const mime = raw.contentType.split(";")[0]?.trim() || "audio/mpeg";
+      return { audio: raw.bytes.toString("base64"), mime };
+    },
+    "speech.dictate": async (p) => {
+      const catalog = await api.speechModels();
+      const requested = parseModelRef(p.model);
+      const model = resolveSpeechModel(catalog.transcription, requested);
+      if (!model) {
+        return {
+          kind: "unavailable",
+          reason: requested
+            ? "That transcription model is not available on this daemon."
+            : "No transcription model is available on this daemon. Configure a provider with a transcription model first.",
+        };
+      }
+      return voice.dictate({ model: { providerID: model.providerID, id: model.id } });
+    },
     "voice.speakReply": async (p): Promise<VoiceSpeakResult> => {
       const sessionID = str(p, "sessionID");
       if (!voice.watching) return { spoken: false, reason: "no live call" };

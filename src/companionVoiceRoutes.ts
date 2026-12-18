@@ -3,6 +3,11 @@ import type * as http from "node:http";
 import { BodyTooLargeError, jsonResponder, readJsonBody, requireMethod } from "./companionHttp";
 import type { CompanionLogger } from "./companionCore";
 import {
+  DICTATE_AUDIO_MAX_BYTES,
+  DICTATE_BODY_LIMIT,
+  DICTATE_END_PATH,
+  DICTATE_PAGE_PATH,
+  DICTATE_TRANSCRIBE_PATH,
   VOICE_DAEMON_SESSION_PATH,
   VOICE_DELEGATE_PATH,
   VOICE_END_PATH,
@@ -18,6 +23,8 @@ import {
   pushVoiceItem,
   verifyVoiceToken,
   voiceToken,
+  voiceTokenExpiryMs,
+  type DictationConfig,
   type VoiceQueueItem,
 } from "./voice";
 import {
@@ -61,8 +68,16 @@ import {
  * behave identically instead of being a second, weaker way into a session.
  */
 
-/** Routes a browser page may call with a voice token. */
-export type VoicePublicRoute = "page" | "session" | "transcript" | "delegate" | "end";
+/** Routes a browser page may call with a voice or dictation token. */
+export type VoicePublicRoute =
+  | "page"
+  | "session"
+  | "transcript"
+  | "delegate"
+  | "end"
+  | "dictate"
+  | "dictate-transcribe"
+  | "dictate-end";
 
 /** Where the queue, the spent-token set and the session configs live (the server instance). */
 export interface VoiceRouteState {
@@ -74,10 +89,23 @@ export interface VoiceRouteState {
    * (a setting), and it is dropped the moment the token spends it.
    */
   sessions: Map<string, Record<string, unknown>>;
+  /** Dictation model config per dictate-purpose token, with its expiry. */
+  dictations: Map<string, { config: DictationConfig; expiresAt: number }>;
 }
 
 export function createVoiceState(): VoiceRouteState {
-  return { queue: [], used: new Map(), sessions: new Map() };
+  return { queue: [], used: new Map(), sessions: new Map(), dictations: new Map() };
+}
+
+const DICTATION_ROUTES: ReadonlySet<VoicePublicRoute> = new Set([
+  "dictate",
+  "dictate-transcribe",
+  "dictate-end",
+]);
+
+/** True for the dictation page's routes, which require a dictate-purpose token. */
+export function isDictationRoute(kind: VoicePublicRoute): boolean {
+  return DICTATION_ROUTES.has(kind);
 }
 
 /** Matches the routes the page itself calls; `undefined` means "not ours". */
@@ -87,6 +115,9 @@ export function matchVoiceRoute(pathname: string): VoicePublicRoute | undefined 
   if (pathname === VOICE_TRANSCRIPT_PATH) return "transcript";
   if (pathname === VOICE_DELEGATE_PATH) return "delegate";
   if (pathname === VOICE_END_PATH) return "end";
+  if (pathname === DICTATE_PAGE_PATH) return "dictate";
+  if (pathname === DICTATE_TRANSCRIBE_PATH) return "dictate-transcribe";
+  if (pathname === DICTATE_END_PATH) return "dictate-end";
   return undefined;
 }
 
@@ -97,6 +128,9 @@ const VOICE_ROUTE_PATHS: Record<VoicePublicRoute, string> = {
   transcript: VOICE_TRANSCRIPT_PATH,
   delegate: VOICE_DELEGATE_PATH,
   end: VOICE_END_PATH,
+  dictate: DICTATE_PAGE_PATH,
+  "dictate-transcribe": DICTATE_TRANSCRIBE_PATH,
+  "dictate-end": DICTATE_END_PATH,
 };
 
 /** Forwards one call to the daemon, with the daemon's own auth injected. */
@@ -110,6 +144,8 @@ export interface VoiceRouteDeps {
   password: string;
   /** Absolute path of `resources/voice/index.html`. */
   pagePath: string;
+  /** Absolute path of `resources/dictate/index.html`. */
+  dictatePagePath?: string;
   state: VoiceRouteState;
   forward: VoiceForward;
   log: CompanionLogger;
@@ -123,7 +159,7 @@ export function voiceTokenFromRequest(
   req: http.IncomingMessage,
   kind: VoicePublicRoute,
 ): string {
-  if (kind === "page") {
+  if (kind === "page" || kind === "dictate") {
     const url = new URL(req.url ?? "/", "http://localhost");
     return url.searchParams.get("t") ?? "";
   }
@@ -158,7 +194,7 @@ export async function serveVoiceRoute(
 ): Promise<void> {
   const send = jsonResponder(res, setCorsHeaders);
   const path = VOICE_ROUTE_PATHS[kind];
-  const method = kind === "page" ? "GET" : "POST";
+  const method = kind === "page" || kind === "dictate" ? "GET" : "POST";
   res.setHeader("Cache-Control", "no-store");
   if (!sameOrigin(req)) {
     res.writeHead(403, { "Content-Type": "text/plain" });
@@ -168,7 +204,8 @@ export async function serveVoiceRoute(
   if (!requireMethod(req, res, method, path, send)) return;
 
   const token = voiceTokenFromRequest(req, kind);
-  if (!token || !verifyVoiceToken(token, deps.password, Date.now())) {
+  const purpose = isDictationRoute(kind) ? "dictate" : "voice";
+  if (!token || !verifyVoiceToken(token, deps.password, Date.now(), purpose)) {
     // One body for a missing, malformed and expired token: the page's copy for
     // this case tells the user to reopen the link from the extension.
     res.setHeader("WWW-Authenticate", 'Basic realm="OpenCode"');
@@ -176,8 +213,103 @@ export async function serveVoiceRoute(
     return;
   }
 
-  if (kind === "page") {
-    await serveVoicePage(deps, res);
+  if (kind === "page" || kind === "dictate") {
+    await serveVoicePage(deps, res, kind === "dictate" ? deps.dictatePagePath : deps.pagePath);
+    return;
+  }
+
+  if (kind === "dictate-end") {
+    deps.state.queue = pushVoiceItem(deps.state.queue, { kind: "end", at: Date.now() });
+    send(200, { ok: true });
+    return;
+  }
+
+  if (kind === "dictate-transcribe") {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, DICTATE_BODY_LIMIT);
+    } catch (error) {
+      send(error instanceof BodyTooLargeError ? 413 : 400, {
+        _tag: "InvalidRequestError",
+        message: "Malformed dictation recording.",
+      });
+      return;
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      send(400, { _tag: "InvalidRequestError", message: "Malformed dictation recording." });
+      return;
+    }
+    const audio = (body as { audio?: unknown }).audio;
+    if (typeof audio !== "object" || audio === null || Array.isArray(audio)) {
+      send(400, { _tag: "InvalidRequestError", message: "A dictation recording needs audio." });
+      return;
+    }
+    const rec = audio as { data?: unknown; mime?: unknown; name?: unknown };
+    if (typeof rec.data !== "string" || typeof rec.mime !== "string") {
+      send(400, { _tag: "InvalidRequestError", message: "A dictation recording needs data and mime." });
+      return;
+    }
+    const mime = rec.mime.trim().toLowerCase();
+    if (!mime.startsWith("audio/")) {
+      send(400, { _tag: "InvalidRequestError", message: "A dictation recording must be audio." });
+      return;
+    }
+    const compact = rec.data.replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact) || compact.length % 4 !== 0) {
+      send(400, { _tag: "InvalidRequestError", message: "The recording was not valid base64." });
+      return;
+    }
+    const bytes = Buffer.from(compact, "base64");
+    if (bytes.byteLength === 0) {
+      send(400, { _tag: "InvalidRequestError", message: "The recording was empty." });
+      return;
+    }
+    if (bytes.byteLength > DICTATE_AUDIO_MAX_BYTES) {
+      send(413, { _tag: "InvalidRequestError", message: "The recording exceeds the 8 MB limit." });
+      return;
+    }
+    const entry = deps.state.dictations.get(token);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      send(401, {
+        _tag: "UnauthorizedError",
+        message: "The dictation link expired. Reopen it from the extension.",
+      });
+      return;
+    }
+    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 200) : undefined;
+    const daemonBody = {
+      model: entry.config.model,
+      audio: { data: compact, mime: rec.mime.trim(), ...(name ? { name } : {}) },
+      ...(entry.config.language ? { language: entry.config.language } : {}),
+    };
+    const answer = await deps.forward("/api/experimental/generate/transcription", daemonBody);
+    if (answer.status < 200 || answer.status >= 300) {
+      send(answer.status, answer.body);
+      return;
+    }
+    const answerRecord =
+      typeof answer.body === "object" && answer.body !== null
+        ? (answer.body as { data?: { text?: unknown }; text?: unknown })
+        : undefined;
+    const rawText =
+      typeof answerRecord?.data?.text === "string"
+        ? answerRecord.data.text
+        : typeof answerRecord?.text === "string"
+          ? answerRecord.text
+          : "";
+    const text = rawText.trim();
+    if (!text) {
+      send(400, { _tag: "InvalidRequestError", message: "No speech was recognized." });
+      return;
+    }
+    deps.state.queue = pushVoiceItem(deps.state.queue, {
+      kind: "transcript",
+      role: "user",
+      text,
+      raw: true,
+      at: Date.now(),
+    });
+    send(200, { ok: true, text });
     return;
   }
 
@@ -287,9 +419,15 @@ export async function serveVoiceRoute(
  * the updated page without a restart, and guarded by a CSP that allows the
  * inline script and the provider connections the page needs, and nothing else.
  */
-async function serveVoicePage(deps: VoiceRouteDeps, res: http.ServerResponse): Promise<void> {
+async function serveVoicePage(
+  deps: VoiceRouteDeps,
+  res: http.ServerResponse,
+  pagePath: string | undefined,
+): Promise<void> {
+  const asset = pagePath ?? "";
   try {
-    const html = await fs.readFile(deps.pagePath, "utf8");
+    if (!asset) throw new Error("page asset path is not configured");
+    const html = await fs.readFile(asset, "utf8");
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       // The token rides in the URL, so keep it out of every other origin's logs.
@@ -304,10 +442,32 @@ async function serveVoicePage(deps: VoiceRouteDeps, res: http.ServerResponse): P
     });
     res.end(html);
   } catch (error) {
-    deps.log.error(`voice page unreadable: ${deps.pagePath}`, error);
+    deps.log.error(`voice page unreadable: ${asset}`, error);
     res.writeHead(500, { "Content-Type": "text/plain" });
-    res.end("The voice page asset is missing from this extension build. Reinstall or update the extension.");
+    res.end("The page asset is missing from this extension build. Reinstall or update the extension.");
   }
+}
+
+/** Mint a purpose-bound dictation token and remember its model config. */
+export function mintDictationToken(
+  deps: { password: string; state: VoiceRouteState },
+  config: DictationConfig,
+): { token: string; ttlMs: number } {
+  const now = Date.now();
+  for (const [key, entry] of deps.state.dictations) {
+    if (entry.expiresAt <= now) deps.state.dictations.delete(key);
+  }
+  const token = voiceToken(deps.password, now, undefined, "dictate");
+  deps.state.dictations.set(token, {
+    config,
+    expiresAt: voiceTokenExpiryMs(token) ?? now + VOICE_TOKEN_TTL_MS,
+  });
+  while (deps.state.dictations.size > 20) {
+    const oldest = deps.state.dictations.keys().next();
+    if (oldest.done) break;
+    deps.state.dictations.delete(oldest.value);
+  }
+  return { token, ttlMs: VOICE_TOKEN_TTL_MS };
 }
 
 /** Mint a token for the extension (authenticated route). */

@@ -35,7 +35,13 @@ describe("event routing drift guard", () => {
     // Routed ahead of the installed SDK union: a 2.0.x daemon may emit the v2
     // permission spelling. Kept explicit so a client that later adds them is
     // noticed (the assertion below fails once the union carries a listed key).
-    const forwardCompat = new Set(["permission.v2.asked", "permission.v2.replied"]);
+    const forwardCompat = new Set([
+      "permission.v2.asked",
+      "permission.v2.replied",
+      "session.asset.added",
+      "session.asset.updated",
+      "session.asset.removed",
+    ]);
     const unknown = tableKeys.filter((k) => !literals.has(k) && !forwardCompat.has(k));
     assert.deepEqual(
       unknown,

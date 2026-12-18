@@ -14,6 +14,7 @@ export type RefreshArea =
   | "shell"
   | "terminal"
   | "inbox"
+  | "assets"
   | "sessionAllow"
   | "questionGrace";
 
@@ -26,6 +27,7 @@ const INITIAL: Record<RefreshArea, number> = {
   shell: 0,
   terminal: 0,
   inbox: 0,
+  assets: 0,
   sessionAllow: 0,
   questionGrace: 0,
 };

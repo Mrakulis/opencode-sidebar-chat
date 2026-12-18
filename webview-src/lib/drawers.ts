@@ -30,6 +30,8 @@ export const DRAWER_IDS = [
   "companion",
   "skills",
   "secrets",
+  "assets",
+  "speech",
 ] as const;
 
 export type DrawerId = (typeof DRAWER_IDS)[number];

@@ -506,6 +506,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
           settings: Record<string, unknown>;
           enabled: boolean;
         }>;
+        discovery?: { format?: unknown; path?: unknown };
       }>("providers.settings", { providerID });
       if (seq !== settingsRequestRef.current) return;
       const s = res.settings ?? {};
@@ -536,6 +537,9 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
               : warming && typeof warming === "object"
                 ? "on"
                 : "";
+      draft["discovery.format"] =
+        typeof res.discovery?.format === "string" ? res.discovery.format : "";
+      draft["discovery.path"] = typeof res.discovery?.path === "string" ? res.discovery.path : "";
       setSettingsDraft(draft);
       // Keep every model, enabled or not: the detail's line reports "12 of 28
       // enabled", and filtering here made it always read "12 of 12".
@@ -593,6 +597,13 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
     else if (warming === "on") settings.warming = true;
     else if (warming === "off") settings.warming = false;
     else if (warming === "auto") settings.warming = { interval: "auto" };
+    const discoveryFormat = settingsDraft["discovery.format"] ?? "";
+    let discovery: unknown;
+    if (discoveryFormat === "clear") discovery = null;
+    else if (discoveryFormat) {
+      const path = (settingsDraft["discovery.path"] ?? "").trim();
+      discovery = { format: discoveryFormat, ...(path ? { path } : {}) };
+    }
     const models: Record<string, unknown> = {};
     for (const [modelID, draft] of Object.entries(modelDrafts)) {
       const patch: Record<string, unknown> = {};
@@ -610,6 +621,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
         providerID,
         settings,
         models,
+        ...(discovery !== undefined ? { discovery } : {}),
       });
       setSettingsPath(res.path);
       await reload();
@@ -971,6 +983,37 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
               settingsDraft.warming ?? "",
             ),
             "Keep-alive requests so the provider cache survives idle time.",
+          )}
+          {settingsField(
+            "model discovery",
+            select(
+              "discovery.format",
+              [
+                { value: "", label: "leave unchanged" },
+                { value: "openai", label: "openai" },
+                { value: "openrouter", label: "openrouter" },
+                { value: "litellm", label: "litellm" },
+                { value: "clear", label: "clear" },
+              ],
+              settingsDraft["discovery.format"] ?? "",
+            ),
+            "Discover this provider's models from its gateway (OpenCode 2.6.0+).",
+          )}
+          {settingsField(
+            "discovery path",
+            <input
+              className="search"
+              placeholder="/v1/models (optional)"
+              disabled={
+                !settingsDraft["discovery.format"] ||
+                settingsDraft["discovery.format"] === "clear"
+              }
+              value={settingsDraft["discovery.path"] ?? ""}
+              onChange={(e) =>
+                setSettingsDraft((d) => ({ ...d, "discovery.path": e.target.value }))
+              }
+            />,
+            "Optional model-list path on the same host as the provider base URL.",
           )}
         </div>
         <div className="settings-actions">

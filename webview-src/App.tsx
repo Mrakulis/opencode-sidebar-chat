@@ -93,6 +93,9 @@ import { Icon } from "./components/icons";
 import { SubagentsDrawer } from "./components/SubagentsDrawer";
 import { PlansDrawer } from "./components/PlansDrawer";
 import { ArtifactsDrawer } from "./components/ArtifactsDrawer";
+import { AssetsDrawer } from "./components/AssetsDrawer";
+import { SpeechDrawer } from "./components/SpeechDrawer";
+import { audioDataUrl } from "./lib/speech";
 import { SchedulesDrawer } from "./components/SchedulesDrawer";
 import { SkillsDrawer } from "./components/SkillsDrawer";
 import { SecretsDrawer } from "./components/SecretsDrawer";
@@ -374,6 +377,8 @@ export function App() {
   const plansOpen = activeDrawer === "plans";
   const schedulesOpen = activeDrawer === "schedules";
   const artifactsOpen = activeDrawer === "artifacts";
+const assetsOpen = activeDrawer === "assets";
+const speechOpen = activeDrawer === "speech";
   const usageOpen = activeDrawer === "usage";
   const shellOpen = activeDrawer === "shell";
   const terminalOpen = activeDrawer === "terminal";
@@ -394,6 +399,8 @@ export function App() {
   const setPlansOpen = drawerSetter("plans", setActiveDrawer);
   const setSchedulesOpen = drawerSetter("schedules", setActiveDrawer);
   const setArtifactsOpen = drawerSetter("artifacts", setActiveDrawer);
+const setAssetsOpen = drawerSetter("assets", setActiveDrawer);
+const setSpeechOpen = drawerSetter("speech", setActiveDrawer);
   const setUsageOpen = drawerSetter("usage", setActiveDrawer);
   const setShellOpen = drawerSetter("shell", setActiveDrawer);
   const setTerminalOpen = drawerSetter("terminal", setActiveDrawer);
@@ -677,6 +684,26 @@ export function App() {
       setNotice(error instanceof Error ? error.message : "The voice session could not be opened.");
     }
   }, [setNotice]);
+  /** One audio element for read-aloud replies; a new one stops the old. */
+  const speakAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakMessageText = useCallback(
+    (text: string) => {
+      void (async () => {
+        try {
+          const res = await rpc.call<{ audio: string; mime: string }>("speech.speak", { text });
+          speakAudioRef.current?.pause();
+          const audio = new Audio(audioDataUrl(res.mime, res.audio));
+          speakAudioRef.current = audio;
+          await audio.play();
+        } catch (error) {
+          setNotice(
+            error instanceof Error ? error.message : "The reply could not be read aloud.",
+          );
+        }
+      })();
+    },
+    [setNotice],
+  );
   /**
    * What the connection gate needs to offer a fresh install: no CLI, or one
    * older than the supported major. There is no auto-install; the button is the
@@ -1422,6 +1449,7 @@ export function App() {
                 }
                 if (a === "worktrees") bump("worktree");
                 if (a === "instructions") bump("instructions");
+                if (a === "assets") bump("assets");
                 if (a === "inbox") {
                   bump("inbox");
                   void refreshQueued();
@@ -2735,8 +2763,10 @@ export function App() {
         onReviewCommit={() => void reviewRange("committed")}
         onOpenSchedules={() => setSchedulesOpen(true)}
         onOpenArtifacts={() => setArtifactsOpen(true)}
+        onOpenAssets={() => setAssetsOpen(true)}
         onOpenSkills={() => setSkillsOpen(true)}
         onOpenSecrets={() => setSecretsOpen(true)}
+        onOpenSpeech={() => setSpeechOpen(true)}
         onOpenSettings={() => void rpc.call("settings.open").catch(() => undefined)}
         onOpenThemes={() => setThemesOpen(true)}
         onOpenTimeline={() => setTimelineOpen(true)}
@@ -2941,6 +2971,7 @@ export function App() {
             onRegenerate={() => void retryLast()}
             onEditMessage={(text) => setComposerPrefill({ text })}
             onForkAt={(messageID) => void forkAt(messageID)}
+            onSpeakMessage={(text) => speakMessageText(text)}
             onAnswer={(text) =>
               void sendMessage(text).catch((e: unknown) =>
                 setNotice(`Couldn't send answer: ${e instanceof Error ? e.message : String(e)}`),
@@ -3360,6 +3391,16 @@ export function App() {
 
       {artifactsOpen && (
         <ArtifactsDrawer directory={composerDirectory} onClose={() => setArtifactsOpen(false)} />
+      )}
+      {assetsOpen && (
+        <AssetsDrawer
+          sessionID={activeId}
+          refreshTick={ticks.assets}
+          onClose={() => setAssetsOpen(false)}
+        />
+      )}
+      {speechOpen && (
+        <SpeechDrawer sessionID={activeId} onClose={() => setSpeechOpen(false)} />
       )}
       {schedulesOpen && (
         <SchedulesDrawer sessionID={activeId} onClose={() => setSchedulesOpen(false)} />

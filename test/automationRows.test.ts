@@ -47,6 +47,7 @@ describe("automationRows", () => {
         lastRunAt: 1_799_000_000_000,
         lastOutcome: "fired",
         trigger: { type: "cron", cron: "0 3 * * *", tz: "Europe/Berlin" },
+        actionKind: "prompt",
         running: true,
       },
     ]);
@@ -109,5 +110,23 @@ describe("both families", () => {
   it("does not invent fields a row does not carry", () => {
     const [row] = automationRows([{ id: "minimal" }]);
     assert.deepEqual(row, { id: "minimal", kind: "automation" });
+  });
+
+  it("maps the 2.6.0 timeout and action kind", () => {
+    const rows = automationRows([
+      { id: "aut_prompt", action: { type: "prompt", prompt: "p" }, timeout: "2 minutes" },
+      { id: "aut_code", action: { type: "code", code: "1" }, timeout: "1 minute" },
+      { id: "aut_shell", action: { type: "shell", command: "true" } },
+      { id: "aut_bad", action: { type: 7 } },
+    ]);
+    assert.deepEqual(
+      rows.map((row) => [row.id, row.actionKind, row.timeout]),
+      [
+        ["aut_prompt", "prompt", "2 minutes"],
+        ["aut_code", "code", "1 minute"],
+        ["aut_shell", "shell", undefined],
+        ["aut_bad", undefined, undefined],
+      ],
+    );
   });
 });

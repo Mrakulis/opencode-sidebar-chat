@@ -18,6 +18,8 @@ import type {
 import { workingChangeTotals } from "./workingDiffPlan";
 import { mergeConfigLayers, mcpServerEntries } from "./configLayers";
 import { GO_AUTH_ENTRY, GO_CONSOLE_INTEGRATION } from "./goUsage";
+import { isChatModel } from "./modelTypes";
+import { parseSpeechCatalog } from "./speech";
 
 /**
  * The ONLY module that calls the OpenCode V2 client.
@@ -176,11 +178,6 @@ type ModelRow = Omit<ModelInfo, "enabled" | "limit"> & {
    */
   type?: string;
 };
-
-/** True for a model that can serve a chat prompt. */
-function isChatModel(m: { type?: string }): boolean {
-  return m.type !== "decision" && m.type !== "image";
-}
 
 /** Finite-number coercion: stats must never surface NaN in the UI. */
 function finiteNum(v: unknown): number {
@@ -904,6 +901,10 @@ export function createApi({ getClient }: ApiAdapterDeps) {
             context: m.limit?.context ?? 0,
           })) as Array<ModelInfo & { context: number }>
       );
+    },
+    speechModels: async () => {
+      const rows = asRows<ModelRow>(await getClient().model.list());
+      return parseSpeechCatalog(rows);
     },
     agents: async (): Promise<AgentInfo[]> => {
       const rows = asRows<AgentInfo>(await getClient().agent.list());

@@ -27,6 +27,10 @@ export interface AutomationRow {
   lastOutcome?: string;
   /** `trigger` on an automation, `when` on a schedule. The panel describes either. */
   trigger?: unknown;
+  /** Optional per-automation timeout (2.6.0); absent means no limit. */
+  timeout?: string;
+  /** Discriminant of `action` when it is one of the 2.3.1+ actions. */
+  actionKind?: "prompt" | "code" | "shell";
   running?: boolean;
   /** Which route family the daemon answered on, so copy can name its command. */
   kind: AutomationKind;
@@ -87,6 +91,14 @@ function mapRows(raw: unknown, kind: AutomationKind): AutomationRow[] {
     // `event` arm), so describing them belongs to the panel, not to this mapper.
     const trigger = kind === "automation" ? row.trigger : row.when;
     if (trigger !== undefined) mapped.trigger = trigger;
+    if (kind === "automation") {
+      const timeout = text(row, "timeout");
+      if (timeout) mapped.timeout = timeout;
+      const action = asRow(row.action);
+      if (action?.type === "prompt" || action?.type === "code" || action?.type === "shell") {
+        mapped.actionKind = action.type;
+      }
+    }
     if (row.running === true) mapped.running = true;
     return [mapped];
   });
