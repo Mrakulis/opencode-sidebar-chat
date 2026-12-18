@@ -627,10 +627,9 @@ test("dictate() opens the dictation page, stages raw text, and ends in dictate m
 test("dictate() refuses without a companion, without a mint, on open failure, or while busy", async () => {
   let opened = 0;
   const noBase = harness({ companionBaseUrl: async () => undefined, open: async () => void (opened += 1) });
+  const noBaseResult = await noBase.service.dictate({ model: { providerID: "o", id: "w" } });
   assert.match(
-    (await noBase.service.dictate({ model: { providerID: "o", id: "w" } })).kind === "unavailable"
-      ? ((await noBase.service.dictate({ model: { providerID: "o", id: "w" } })) as { reason: string }).reason
-      : "",
+    noBaseResult.kind === "unavailable" ? noBaseResult.reason : "",
     /companion/i,
   );
   const noMint = harness({ mintDictation: async () => undefined, open: async () => void (opened += 1) });

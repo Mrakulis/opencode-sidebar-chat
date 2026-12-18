@@ -13,4 +13,13 @@ describe("speech webview helpers", () => {
     const host = readFileSync("src/webviewHost.ts", "utf8");
     assert.match(host, /media-src data: blob:/);
   });
+
+  it("remounts audio for repeated speech and guards out-of-order replies", () => {
+    const drawer = readFileSync("webview-src/components/SpeechDrawer.tsx", "utf8");
+    assert.match(drawer, /audioKey/);
+    assert.match(drawer, /<audio[\s\S]{0,120}key=\{audioKey\}/);
+    assert.match(drawer, /onError=/);
+    const app = readFileSync("webview-src/App.tsx", "utf8");
+    assert.match(app, /speakSeqRef|speakRequestRef/);
+  });
 });

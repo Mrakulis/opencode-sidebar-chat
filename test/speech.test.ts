@@ -78,6 +78,18 @@ describe("speech request and errors", () => {
       speechErrorText(400, JSON.stringify({ message: "Voice not supported" })),
       "Voice not supported",
     );
+    assert.equal(
+      speechErrorText(400, JSON.stringify({ message: "Invalid voice", field: "voice" })),
+      "Invalid voice (field: voice)",
+    );
+    assert.equal(
+      speechErrorText(404, JSON.stringify({ _tag: "ModelNotFoundError" })),
+      "The speech service reported model not found.",
+    );
+    assert.equal(
+      speechErrorText(400, JSON.stringify({ unexpected: true })),
+      "The speech service refused the request (HTTP 400).",
+    );
     assert.equal(speechErrorText(404, "plain refusal"), "plain refusal");
     assert.equal(speechErrorText(502, ""), "HTTP 502");
   });

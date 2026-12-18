@@ -21,6 +21,8 @@
  * encoding. `null` clears a key, `undefined` leaves it alone.
  */
 
+import type { ProviderDiscovery } from "./providerDiscovery";
+
 export type CompactionKind = "summary" | "native";
 export type TransportKind = "http" | "websocket";
 export type EncodingKind = "zstd" | "gzip" | "none";
@@ -232,7 +234,7 @@ export function mergeProviderSettings(
   providerID: string,
   provider: ProviderSettingsPatch,
   models: Record<string, ModelSettingsPatch>,
-  discovery?: import("./providerDiscovery").ProviderDiscovery | null,
+  discovery?: ProviderDiscovery | null,
 ): Record<string, unknown> {
   const next = { ...config };
   const legacyMap = asRecord(next.provider);

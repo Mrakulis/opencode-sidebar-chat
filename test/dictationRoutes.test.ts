@@ -116,6 +116,8 @@ describe("dictation routes", () => {
       () => {},
     );
     assert.equal(res1.result().status, 401);
+    assert.match(res1.result().body, /link expired/i);
+    assert.doesNotMatch(res1.result().body, /voice link/i);
     const res2 = mockResponse();
     await serveVoiceRoute(
       deps(state),

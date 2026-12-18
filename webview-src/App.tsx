@@ -377,8 +377,8 @@ export function App() {
   const plansOpen = activeDrawer === "plans";
   const schedulesOpen = activeDrawer === "schedules";
   const artifactsOpen = activeDrawer === "artifacts";
-const assetsOpen = activeDrawer === "assets";
-const speechOpen = activeDrawer === "speech";
+  const assetsOpen = activeDrawer === "assets";
+  const speechOpen = activeDrawer === "speech";
   const usageOpen = activeDrawer === "usage";
   const shellOpen = activeDrawer === "shell";
   const terminalOpen = activeDrawer === "terminal";
@@ -399,8 +399,8 @@ const speechOpen = activeDrawer === "speech";
   const setPlansOpen = drawerSetter("plans", setActiveDrawer);
   const setSchedulesOpen = drawerSetter("schedules", setActiveDrawer);
   const setArtifactsOpen = drawerSetter("artifacts", setActiveDrawer);
-const setAssetsOpen = drawerSetter("assets", setActiveDrawer);
-const setSpeechOpen = drawerSetter("speech", setActiveDrawer);
+  const setAssetsOpen = drawerSetter("assets", setActiveDrawer);
+  const setSpeechOpen = drawerSetter("speech", setActiveDrawer);
   const setUsageOpen = drawerSetter("usage", setActiveDrawer);
   const setShellOpen = drawerSetter("shell", setActiveDrawer);
   const setTerminalOpen = drawerSetter("terminal", setActiveDrawer);
@@ -686,16 +686,20 @@ const setSpeechOpen = drawerSetter("speech", setActiveDrawer);
   }, [setNotice]);
   /** One audio element for read-aloud replies; a new one stops the old. */
   const speakAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakSeqRef = useRef(0);
   const speakMessageText = useCallback(
     (text: string) => {
+      const seq = ++speakSeqRef.current;
       void (async () => {
         try {
           const res = await rpc.call<{ audio: string; mime: string }>("speech.speak", { text });
+          if (seq !== speakSeqRef.current) return;
           speakAudioRef.current?.pause();
           const audio = new Audio(audioDataUrl(res.mime, res.audio));
           speakAudioRef.current = audio;
           await audio.play();
         } catch (error) {
+          if (seq !== speakSeqRef.current) return;
           setNotice(
             error instanceof Error ? error.message : "The reply could not be read aloud.",
           );

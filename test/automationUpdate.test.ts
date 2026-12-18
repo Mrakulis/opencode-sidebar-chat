@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAutomationUpdate } from "../src/automationUpdate";
+import { automationUpdateFailure, buildAutomationUpdate } from "../src/automationUpdate";
 
 describe("buildAutomationUpdate", () => {
   it("accepts a trimmed name", () => {
@@ -25,6 +25,34 @@ describe("buildAutomationUpdate", () => {
     assert.deepEqual(buildAutomationUpdate({ id: "aut_1", name: "n", timeout: "30s" }), {
       id: "aut_1",
       patch: { name: "n", timeout: "30s" },
+    });
+  });
+
+  it("explains an unsupported older daemon, but keeps a typed 404 message", () => {
+    assert.deepEqual(automationUpdateFailure(404, "404 page not found"), {
+      ok: false,
+      unsupported: true,
+      message: "Editing automations needs OpenCode 2.6.0 or newer.",
+    });
+    assert.deepEqual(automationUpdateFailure(405, ""), {
+      ok: false,
+      unsupported: true,
+      message: "Editing automations needs OpenCode 2.6.0 or newer.",
+    });
+    assert.deepEqual(
+      automationUpdateFailure(404, JSON.stringify({ message: "Automation not found: aut_1" })),
+      { ok: false, message: "Automation not found: aut_1" },
+    );
+    assert.deepEqual(
+      automationUpdateFailure(
+        400,
+        JSON.stringify({ message: "timeout is only allowed for code and shell actions" }),
+      ),
+      { ok: false, message: "timeout is only allowed for code and shell actions" },
+    );
+    assert.deepEqual(automationUpdateFailure(500, ""), {
+      ok: false,
+      message: "The daemon refused that change (HTTP 500).",
     });
   });
 

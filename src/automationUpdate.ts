@@ -18,6 +18,33 @@ export interface AutomationUpdate {
   patch: AutomationUpdatePatch;
 }
 
+export interface AutomationUpdateFailure {
+  ok: false;
+  unsupported?: true;
+  message: string;
+}
+
+/** Map a failed PATCH response to the message the panel shows. */
+export function automationUpdateFailure(status: number, bodyText: string): AutomationUpdateFailure {
+  let message: string | undefined;
+  try {
+    const parsed = JSON.parse(bodyText) as { message?: unknown };
+    if (typeof parsed.message === "string" && parsed.message.trim()) message = parsed.message.trim();
+  } catch {
+    const plain = bodyText.trim();
+    if (plain && !/^404 page not found$/i.test(plain)) message = plain.slice(0, 300);
+  }
+  if (status === 404 || status === 405) {
+    if (message) return { ok: false, message };
+    return {
+      ok: false,
+      unsupported: true,
+      message: "Editing automations needs OpenCode 2.6.0 or newer.",
+    };
+  }
+  return { ok: false, message: message ?? `The daemon refused that change (HTTP ${status}).` };
+}
+
 export function buildAutomationUpdate(params: unknown): AutomationUpdate {
   if (typeof params !== "object" || params === null || Array.isArray(params)) {
     throw new Error("rpc: automation update requires an object");

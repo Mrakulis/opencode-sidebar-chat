@@ -43,6 +43,7 @@ export function SpeechDrawer({ sessionID, onClose }: Props) {
   const [text, setText] = useState("");
   const [voice, setVoice] = useState("");
   const [audioSrc, setAudioSrc] = useState<string | undefined>(undefined);
+  const [audioKey, setAudioKey] = useState(0);
   const [speakBusy, setSpeakBusy] = useState(false);
   const [dictateBusy, setDictateBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -100,6 +101,7 @@ export function SpeechDrawer({ sessionID, onClose }: Props) {
         ...(voice.trim() ? { voice: voice.trim() } : {}),
       });
       setAudioSrc(audioDataUrl(res.mime, res.audio));
+      setAudioKey((key) => key + 1);
       setNote(useLastReply ? "Playing the last reply." : "Audio ready.");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -206,7 +208,15 @@ export function SpeechDrawer({ sessionID, onClose }: Props) {
           read last reply
         </button>
       </div>
-      {audioSrc && <audio controls autoPlay src={audioSrc} />}
+      {audioSrc && (
+        <audio
+          key={audioKey}
+          controls
+          autoPlay
+          src={audioSrc}
+          onError={() => setError("The generated audio could not be played in this panel.")}
+        />
+      )}
 
       <div className="settings-title">Dictate</div>
       <div className="usage-hint">

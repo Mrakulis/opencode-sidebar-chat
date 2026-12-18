@@ -53,7 +53,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
 const OPEN_REASON: Record<string, string> = {
   "not-found": "This asset is no longer in the session index.",
   "missing-file": "The file this asset points at no longer exists.",
-  "no-local-content": "This asset lives in a remote environment, so it cannot be opened here.",
+  "no-local-content": "This asset has no local file that can be opened here.",
   "blob-unavailable": "The daemon could not provide this asset's bytes.",
 };
 

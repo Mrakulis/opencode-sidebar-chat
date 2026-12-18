@@ -89,6 +89,14 @@ describe("openSessionAsset", () => {
       opened: false,
       reason: "missing-file",
     });
+    const nonRegular = deps({
+      findAsset: async () => row({ path: "/tmp", environmentID: "local" }),
+      statFile: async () => ({ isFile: () => false }),
+    });
+    assert.deepEqual(await openSessionAsset({ sessionID: "s", assetID: "x" }, nonRegular), {
+      opened: false,
+      reason: "no-local-content",
+    });
     const remote = deps({
       findAsset: async () => row({ path: "/sandbox/shot.png", environmentID: "workspace_1" }),
     });
@@ -96,5 +104,17 @@ describe("openSessionAsset", () => {
       opened: false,
       reason: "no-local-content",
     });
+  });
+
+  it("surfaces an asset-list failure instead of calling it not found", async () => {
+    const failing = deps({
+      findAsset: async () => {
+        throw new Error("The daemon answered HTTP 503 while reading this session's assets.");
+      },
+    });
+    await assert.rejects(
+      openSessionAsset({ sessionID: "s", assetID: "x" }, failing),
+      /HTTP 503/,
+    );
   });
 });

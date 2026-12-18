@@ -209,7 +209,7 @@ export async function serveVoiceRoute(
     // One body for a missing, malformed and expired token: the page's copy for
     // this case tells the user to reopen the link from the extension.
     res.setHeader("WWW-Authenticate", 'Basic realm="OpenCode"');
-    send(401, { _tag: "UnauthorizedError", message: "The voice link expired. Reopen it from the extension." });
+    send(401, { _tag: "UnauthorizedError", message: "The link expired. Reopen it from the extension." });
     return;
   }
 

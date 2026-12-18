@@ -53,7 +53,8 @@ export async function openSessionAsset(
   }
   if (row.path && row.environmentID === "local") {
     const stats = await deps.statFile(row.path).catch(() => undefined);
-    if (!stats || !stats.isFile()) return { opened: false, reason: "missing-file" };
+    if (!stats) return { opened: false, reason: "missing-file" };
+    if (!stats.isFile()) return { opened: false, reason: "no-local-content" };
     await deps.openFile(row.path);
     return { opened: true, via: "path" };
   }

@@ -24,7 +24,7 @@ import {
 import { AgentFileDecorations } from "./fileDecorations";
 import { ArtifactPreviewPanel } from "./artifactPanel";
 import { automationRows, scheduleRows } from "./automationRows";
-import { buildAutomationUpdate } from "./automationUpdate";
+import { automationUpdateFailure, buildAutomationUpdate } from "./automationUpdate";
 import { readProviderDiscovery, validateDiscoveryInput } from "./providerDiscovery";
 import { normalizeContextUsage } from "./contextUsage";
 import { secretRows } from "./secretRows";
@@ -237,10 +237,12 @@ export function createRpcDispatcher(
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     apiPath: string,
     body?: unknown,
-    opts?: { timeoutMs?: number; maxBytes?: number },
+    opts?: { timeoutMs?: number; maxBytes?: number; tooLargeMessage?: string },
   ): Promise<{ status: number; ok: boolean; contentType: string; bytes: Buffer } | undefined> => {
     const endpoint = controller.endpoint;
     if (!endpoint) return undefined;
+    const cap = opts?.maxBytes ?? 16 * 1024 * 1024;
+    const tooLarge = opts?.tooLargeMessage ?? "The response from the service was too large.";
     let res: Response;
     try {
       res = await fetch(prefixedApiUrl(endpoint.url, apiPath), {
@@ -256,33 +258,24 @@ export function createRpcDispatcher(
     } catch {
       return undefined;
     }
+    const declared = Number(res.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > cap) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new Error(tooLarge);
+    }
     let bytes: Buffer;
     try {
       bytes = Buffer.from(await res.arrayBuffer());
     } catch {
       return undefined;
     }
-    const cap = opts?.maxBytes ?? 16 * 1024 * 1024;
-    if (bytes.byteLength > cap) {
-      throw new Error(`daemon response exceeded ${cap} bytes`);
-    }
+    if (bytes.byteLength > cap) throw new Error(tooLarge);
     return {
       status: res.status,
       ok: res.ok,
       contentType: res.headers.get("content-type") ?? "",
       bytes,
     };
-  };
-
-  const rawErrorMessage = (bytes: Buffer): string | undefined => {
-    try {
-      const parsed = JSON.parse(bytes.toString("utf8")) as { message?: unknown };
-      return typeof parsed.message === "string" && parsed.message.trim()
-        ? parsed.message.trim()
-        : undefined;
-    } catch {
-      return undefined;
-    }
   };
 
   /**
@@ -971,8 +964,7 @@ export function createRpcDispatcher(
       );
       if (!raw) return { ok: false, message: "The service did not answer." };
       if (raw.ok) return { ok: true };
-      const message = rawErrorMessage(raw.bytes);
-      return { ok: false, ...(message ? { message } : {}) };
+      return automationUpdateFailure(raw.status, raw.bytes.toString("utf8"));
     },
     /**
      * Background jobs the daemon knows about (2.2.6's `/api/experimental/job`).
@@ -1119,12 +1111,26 @@ export function createRpcDispatcher(
             undefined,
             { timeoutMs: 15_000 },
           );
-          if (!raw?.ok) break;
+          if (!raw) {
+            throw new Error("The OpenCode service did not answer while reading this session's assets.");
+          }
+          if (!raw.ok) {
+            let message: string | undefined;
+            try {
+              const body = JSON.parse(raw.bytes.toString("utf8")) as { message?: unknown };
+              if (typeof body.message === "string" && body.message.trim()) message = body.message.trim();
+            } catch {
+              /* plain or empty error body */
+            }
+            throw new Error(
+              message ?? `The daemon answered HTTP ${raw.status} while reading this session's assets.`,
+            );
+          }
           let parsed: unknown;
           try {
             parsed = JSON.parse(raw.bytes.toString("utf8"));
           } catch {
-            parsed = undefined;
+            throw new Error("The daemon returned an unreadable session asset list.");
           }
           const normalized = normalizeSessionAssets(parsed);
           const found = normalized.rows.find((row) => row.id === assetID);
@@ -2645,7 +2651,11 @@ export function createRpcDispatcher(
         "POST",
         "/api/experimental/generate/speech",
         buildSpeechBody(model, text, voice || undefined),
-        { timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024 },
+        {
+          timeoutMs: 60_000,
+          maxBytes: 16 * 1024 * 1024,
+          tooLargeMessage: "The generated speech audio was too large to play.",
+        },
       );
       if (!raw) throw new Error("The OpenCode service did not answer.");
       if (!raw.ok) throw new Error(speechErrorText(raw.status, raw.bytes.toString("utf8")));

@@ -99,18 +99,41 @@ export function buildSpeechBody(
   };
 }
 
+function tagSentence(tag: string): string {
+  const words = tag
+    .replace(/Error$/i, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+    .toLowerCase();
+  return words || "an error";
+}
+
 /** User-facing error sentence from a daemon error response. */
 export function speechErrorText(status: number, bodyText: string): string {
   const raw = bodyText.trim();
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { message?: unknown; error?: unknown };
-      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
-      if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
-    } catch {
-      /* plain text body */
-    }
+  if (!raw) return `HTTP ${status}`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
     return raw.slice(0, 400);
   }
-  return `HTTP ${status}`;
+  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+    const record = parsed as { message?: unknown; error?: unknown; field?: unknown; _tag?: unknown };
+    const field =
+      typeof record.field === "string" && record.field.trim()
+        ? ` (field: ${record.field.trim()})`
+        : "";
+    if (typeof record.message === "string" && record.message.trim()) {
+      return `${record.message.trim()}${field}`;
+    }
+    if (typeof record.error === "string" && record.error.trim()) {
+      return `${record.error.trim()}${field}`;
+    }
+    if (typeof record._tag === "string" && record._tag.trim()) {
+      return `The speech service reported ${tagSentence(record._tag.trim())}.`;
+    }
+    return `The speech service refused the request (HTTP ${status}).`;
+  }
+  return `The speech service refused the request (HTTP ${status}).`;
 }
