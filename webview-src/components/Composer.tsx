@@ -1436,35 +1436,24 @@ export function Composer(props: Props) {
           <span className="spacer" />
 
           <div className="composer-actions-right">
-            {props.busy && !props.inboxEdit && (
-              <div
-                className="delivery-toggle composer-delivery"
-                role="group"
-                aria-label="Follow-up delivery while the agent is busy"
-              >
-                <span className="delivery-label">follow-ups</span>
-                <button
-                  type="button"
-                  className={`delivery-seg${delivery === "steer" ? " on" : ""}`}
-                  aria-pressed={delivery === "steer"}
-                  title="Steer now: add this follow-up to the current run at the next safe point"
-                  aria-label="Steer this follow-up into the current run"
-                  onClick={() => chooseDelivery("steer")}
-                >
-                  Steer
-                </button>
-                <button
-                  type="button"
-                  className={`delivery-seg${delivery === "queue" ? " on" : ""}`}
-                  aria-pressed={delivery === "queue"}
-                  title="Queue later: deliver this follow-up after the current run ends"
-                  aria-label="Queue this follow-up for after the current run"
-                  onClick={() => chooseDelivery("queue")}
-                >
-                  Queue
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              className="delivery-toggle composer-delivery delivery-seg"
+              data-mode={delivery}
+              title={
+                delivery === "steer"
+                  ? "Follow-up delivery: Steer now. Click to switch to Queue later."
+                  : "Follow-up delivery: Queue later. Click to switch to Steer now."
+              }
+              aria-label={
+                delivery === "steer"
+                  ? "Follow-up delivery: Steer now. Switch to Queue later."
+                  : "Follow-up delivery: Queue later. Switch to Steer now."
+              }
+              onClick={() => chooseDelivery(delivery === "steer" ? "queue" : "steer")}
+            >
+              <span className="delivery-label">{delivery === "steer" ? "Steer" : "Queue"}</span>
+            </button>
             {props.status}
           </div>
         </div>

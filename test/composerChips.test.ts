@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { act, render } from "./reactHarness";
@@ -46,6 +46,37 @@ function mountComposer(variant?: string) {
 }
 
 describe("composer selector chips", () => {
+  beforeEach(() => {
+    try {
+      globalThis.localStorage?.clear();
+    } catch {
+      /* the test environment has no web storage; components treat it as optional */
+    }
+  });
+
+  it("shows one delivery toggle while idle and flips it on click", () => {
+    const mounted = mountComposer();
+    try {
+      const toggle = mounted.container.querySelector<HTMLButtonElement>(".composer-delivery");
+      assert.ok(toggle, "delivery toggle missing");
+      assert.equal(toggle.tagName, "BUTTON");
+      assert.equal(toggle.textContent, "Steer");
+      assert.equal(mounted.container.querySelectorAll(".delivery-seg").length, 1);
+      act(() => {
+        toggle.click();
+      });
+      assert.equal(toggle.textContent, "Queue");
+      assert.equal(toggle.getAttribute("data-mode"), "queue");
+      act(() => {
+        toggle.click();
+      });
+      assert.equal(toggle.textContent, "Steer");
+      assert.equal(toggle.getAttribute("data-mode"), "steer");
+    } finally {
+      mounted.unmount();
+    }
+  });
+
   it("shows the active reasoning level beside the model chip", () => {
     const mounted = mountComposer("high");
     try {

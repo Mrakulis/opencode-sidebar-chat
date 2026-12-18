@@ -24,7 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - **Artifacts work again on current OpenCode versions.** Listing and previewing published artifacts had been calling an older route shape and answered "not available"; the current plural routes are used now.
 - **Updates are checked once per rate limit and never run twice.** A failed automatic update check no longer repeats on every window start, and pressing update while one is already running no longer starts a second updater.
 - **Small display fixes.** Long message boxes scroll within their height limit, reduced-motion settings reach the remaining animated controls, and text that merely looks like a system reminder is no longer hidden.
-- **The composer footer is compact again and shows the reasoning level.** The agent and model chips are joined by a softer-toned reasoning chip that opens straight to the reasoning choices. The Steer/Queue switch and the stacked context and cache readings stay pinned to the right edge, and on narrow panels the controls share a compact two-row layout.
+- **The composer footer is compact again and shows the reasoning level.** The agent and model chips are joined by a softer-toned reasoning chip that opens straight to the reasoning choices. A single Steer/Queue button stays visible and flips mode on click, and the stacked context and cache readings stay pinned to the right edge with a compact two-row layout on narrow panels.
 
 ### Changed
 

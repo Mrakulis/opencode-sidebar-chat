@@ -7757,6 +7757,39 @@ because
   max-width: 72px;
 }
 
+.composer-selectors > .composer-actions-right .composer-delivery {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--oc2-control-md);
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--oc2-border) 72%, transparent);
+  border-radius: var(--oc2-radius);
+  background: color-mix(in srgb, var(--oc2-fg) 4%, transparent);
+  box-shadow: none;
+  color: var(--oc2-fg-muted);
+  font: inherit;
+  font-size: var(--oc2-font-label);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+}
+
+.composer-selectors > .composer-actions-right .composer-delivery:hover {
+  border-color: color-mix(in srgb, var(--oc2-border-strong) 75%, transparent);
+  background: color-mix(in srgb, var(--oc2-fg) 7%, transparent);
+  color: var(--oc2-fg);
+}
+
+.composer-selectors > .composer-actions-right .composer-delivery .delivery-label {
+  display: inline;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
 .composer-selectors > .composer-actions-right .session-status {
   display: inline-flex;
   flex: 0 1 auto;
