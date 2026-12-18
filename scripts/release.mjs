@@ -188,7 +188,8 @@ writeFileSync(pkgPath, rawPkg.replace(needle, `"version": "${next}"`), "utf8");
 for (const move of moves) writeFileSync(move.file.path, move.updated, "utf8");
 
 // 6. Commit, tag and push. Nothing runs on a tag: there is no CI.
-git(["add", "package.json", ...changelogs.map((file) => file.rel)]);
+// `docs/` is gitignored local context, so only the public changelog is tracked.
+git(["add", "package.json", ...changelogs.filter((file) => file.public).map((file) => file.rel)]);
 git(["commit", "-m", `chore(release): ${tag}`], { capture: false });
 git(["tag", "-a", tag, "-m", tag]);
 console.log(`\n> git push origin master && git push origin ${tag}`);
