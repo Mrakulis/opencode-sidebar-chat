@@ -7,6 +7,7 @@ import { canonicalizeDirectory, planWorkspaceFile } from "./directory";
 import { attachmentDir, pruneAttachmentDir } from "./attachmentTemp";
 import { launchSubagent } from "./subagentLaunch";
 import { composeBtwPrompt } from "./btwPrompt";
+import { parseGoalRpcOutput } from "./goalState";
 import type { AuxPanelHandles } from "./auxPanels";
 import {
   normalizeSideList,
@@ -51,6 +52,13 @@ import {
 } from "./sessionAssets";
 import { openSessionAsset } from "./sessionAssetOpen";
 import { composeArtifactHtml } from "./artifactPreview";
+import { composeImageDiffHtml, type ImageDiffEntry } from "./imageDiffPreview";
+import {
+  composeMcpResourceHtml,
+  mcpAppFailure,
+  normalizeMcpAppCallResult,
+  normalizeMcpResourceContent,
+} from "./mcpResourcePreview";
 import { resolveCli as resolveCliImpl } from "./cli";
 import { readGoUsage } from "./goUsage";
 import type { ResolvedCli } from "./cli";
@@ -93,8 +101,10 @@ import {
   mergeProviderSettings,
   mergeTopLevelCompaction,
   parseConfigText,
+  readModelCapabilities,
   serializeConfig,
   settingsWritePath,
+  validateModelCapabilitiesPatch,
   type ModelSettingsPatch,
   type ProviderSettingsPatch,
   type TopLevelCompactionPatch,
@@ -142,6 +152,77 @@ export function createRpcDispatcher(
   const diffPreview = new DiffPreviewDocs();
   const workingDiffDocs = new WorkingDiffDocs();
   const artifactPanel = new ArtifactPreviewPanel();
+
+  const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
+  const IMAGE_MIME_BY_EXT: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    bmp: "image/bmp",
+    svg: "image/svg+xml",
+    avif: "image/avif",
+    ico: "image/x-icon",
+  };
+  const isImagePath = (filePath: string): boolean => IMAGE_EXT_RE.test(filePath);
+  const imageMime = (filePath: string): string => {
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    return IMAGE_MIME_BY_EXT[ext] ?? "image/png";
+  };
+  const IMAGE_DIFF_MAX_BYTES = 8 * 1024 * 1024;
+  const readImageSide = async (uri: vscode.Uri): Promise<{ dataUrl?: string; note?: string }> => {
+    try {
+      const bytes = await vscode.workspace.fs.readFile(uri);
+      if (bytes.byteLength > IMAGE_DIFF_MAX_BYTES) {
+        return { note: "Image is too large to preview inline." };
+      }
+      const mime = imageMime(uri.fsPath);
+      return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` };
+    } catch {
+      return {};
+    }
+  };
+  const gitRefUri = (absPath: string, ref: string): vscode.Uri =>
+    vscode.Uri.file(absPath).with({ scheme: "git", query: JSON.stringify({ path: absPath, ref }) });
+
+  /** Show an image comparison in the shared read-only preview panel. */
+  const showImageDiff = async (
+    files: ReadonlyArray<{
+      name: string;
+      absPath: string;
+      status: "added" | "deleted" | "modified";
+    }>,
+    title: string,
+    refs: { leftRef?: string; rightRef?: string } = {},
+  ): Promise<boolean> => {
+    const leftLabel = refs.leftRef ? `Before (${refs.leftRef})` : "Before (HEAD)";
+    const rightLabel = refs.rightRef ? `After (${refs.rightRef})` : "After (working tree)";
+    const entries: ImageDiffEntry[] = [];
+    for (const file of files) {
+      const leftUri =
+        file.status === "added" ? undefined : gitRefUri(file.absPath, refs.leftRef ?? "HEAD");
+      const rightUri =
+        file.status === "deleted"
+          ? undefined
+          : refs.rightRef
+            ? gitRefUri(file.absPath, refs.rightRef)
+            : vscode.Uri.file(file.absPath);
+      const left = leftUri ? await readImageSide(leftUri) : undefined;
+      const right = rightUri ? await readImageSide(rightUri) : undefined;
+      const notes = [left?.note, right?.note].filter((n): n is string => typeof n === "string");
+      entries.push({
+        name: file.name,
+        leftLabel,
+        rightLabel,
+        ...(left?.dataUrl ? { left: left.dataUrl } : {}),
+        ...(right?.dataUrl ? { right: right.dataUrl } : {}),
+        ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+      });
+    }
+    artifactPanel.show(title, composeImageDiffHtml(entries, title));
+    return true;
+  };
   const agentFiles = new AgentFileDecorations();
 
   let activeSessionId: string | undefined;
@@ -370,6 +451,7 @@ export function createRpcDispatcher(
           .filter((integration) => integration.id.length > 0),
       );
     },
+    daemonModels: () => api.voiceModels(),
     companionBaseUrl: voiceBaseUrl,
     sessionConfigJson: () =>
       vscode.workspace.getConfiguration("opencode2").get<string>("voice.session", ""),
@@ -642,6 +724,38 @@ export function createRpcDispatcher(
         `/api/experimental/session/${encodeURIComponent(sessionID)}/side/metadata`,
       );
       return { metadata: normalizeSideMetadata(raw) };
+    },
+    /**
+     * Goal state (OpenCode 2.7's built-in goal plugin): `POST
+     * /api/rpc/opencode.goal/get` answers `{ output: Goal.State | null }`.
+     * The route is absent on daemons without the plugin (404 -> undefined),
+     * which reads as unavailable rather than an error.
+     */
+    "goal.get": async (p) => {
+      const sessionID = optStr(p, "sessionID") ?? "";
+      if (!sessionID) {
+        return { available: false, goal: null, message: "Open a session first to read its goal." };
+      }
+      const raw = await daemonCall("POST", `/api/rpc/opencode.goal/get${locationQuery(p)}`, {
+        input: { sessionID },
+      });
+      if (raw === undefined) {
+        return {
+          available: false,
+          goal: null,
+          message:
+            "Goal state is not available on this server. /goal needs OpenCode 2.7.0 or newer with the goal plugin.",
+        };
+      }
+      const parsed = parseGoalRpcOutput(raw);
+      if (!parsed) {
+        return {
+          available: false,
+          goal: null,
+          message: "The server returned an unreadable goal state.",
+        };
+      }
+      return { available: true, goal: parsed.goal };
     },
     /** Server-side session search + cursor pagination. */
     "session.search": (p) => {
@@ -1899,7 +2013,15 @@ export function createRpcDispatcher(
         api.configGet().catch(() => ({})),
       ]);
       const discovery = readProviderDiscovery(layers, providerID);
-      return { settings, models, ...(discovery ? { discovery } : {}) };
+      const modelsWithCapabilities = models.map((model) => {
+        const capabilities = readModelCapabilities(layers, providerID, model.id);
+        return capabilities ? { ...model, capabilities } : model;
+      });
+      return {
+        settings,
+        models: modelsWithCapabilities,
+        ...(discovery ? { discovery } : {}),
+      };
     },
     /**
      * Save provider/model settings. There is no write route in the client
@@ -1991,6 +2113,10 @@ export function createRpcDispatcher(
           }
           if (key === "compaction") patch.compaction = value as ModelSettingsPatch["compaction"];
           else patch.encoding = value as ModelSettingsPatch["encoding"];
+        }
+        const capabilitiesRaw = (raw as Record<string, unknown>).capabilities;
+        if (capabilitiesRaw !== undefined) {
+          patch.capabilities = validateModelCapabilitiesPatch(capabilitiesRaw, modelID);
         }
         if (Object.keys(patch).length > 0) models[modelID] = patch;
       }
@@ -2146,6 +2272,94 @@ export function createRpcDispatcher(
       return { attemptID, ...last };
     },
     "mcp.list": () => api.mcpList(),
+    /**
+     * Read one MCP resource (2.5.0 `POST /api/experimental/mcp/{server}/app/resource`,
+     * behind `experimental.mcp_apps`). The host fetches with daemon auth and
+     * renders a script-free preview in the shared artifact panel; 404/403/503
+     * read as needing 2.5.0 plus the flag instead of a silent empty view.
+     */
+    "mcp.resource.read": async (p) => {
+      const server = optStr(p, "server") ?? "";
+      const uri = optStr(p, "uri") ?? "";
+      const sessionID = optStr(p, "sessionID") ?? "";
+      if (!server || !uri) {
+        return { ok: false, message: "That MCP resource has no server or uri to read." };
+      }
+      if (!sessionID) {
+        return { ok: false, message: "Open a session first to read MCP resources." };
+      }
+      const raw = await daemonFetchRaw(
+        "POST",
+        `/api/experimental/mcp/${encodeURIComponent(server)}/app/resource${locationQuery(p)}`,
+        { sessionID, uri },
+        {
+          timeoutMs: 30_000,
+          maxBytes: 2 * 1024 * 1024,
+          tooLargeMessage: "That MCP resource is too large to preview.",
+        },
+      );
+      if (!raw) return { ok: false, message: "The OpenCode service did not answer." };
+      if (!raw.ok) return mcpAppFailure(raw.status, raw.bytes.toString("utf8"));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw.bytes.toString("utf8"));
+      } catch {
+        return { ok: false, message: "The daemon returned an unreadable MCP resource." };
+      }
+      const content = normalizeMcpResourceContent(parsed, { server, uri });
+      if (!content)
+        return { ok: false, message: "The daemon returned an unreadable MCP resource." };
+      artifactPanel.show(
+        `MCP · ${server}`,
+        composeMcpResourceHtml(content, content.uri || `${server} · ${uri}`),
+      );
+      return { ok: true, opened: "preview", parts: content.contents.length };
+    },
+    /**
+     * Call one MCP app tool (2.5.0 `POST /api/experimental/mcp/{server}/app/call`).
+     * Results are returned as structured data for the drawer, with the same
+     * 404/403/503 explanations as the resource read.
+     */
+    "mcp.app.call": async (p) => {
+      const server = optStr(p, "server") ?? "";
+      const name = optStr(p, "name") ?? "";
+      const sessionID = optStr(p, "sessionID") ?? "";
+      if (!server || !name) {
+        return { ok: false, message: "Choose an MCP server and a tool name to call." };
+      }
+      if (!sessionID) {
+        return { ok: false, message: "Open a session first to call MCP app tools." };
+      }
+      let args: unknown;
+      if (p.arguments !== undefined) {
+        if (p.arguments === null || typeof p.arguments !== "object" || Array.isArray(p.arguments)) {
+          return { ok: false, message: "MCP tool arguments must be a JSON object." };
+        }
+        args = p.arguments;
+      }
+      const raw = await daemonFetchRaw(
+        "POST",
+        `/api/experimental/mcp/${encodeURIComponent(server)}/app/call${locationQuery(p)}`,
+        { sessionID, name, ...(args !== undefined ? { arguments: args } : {}) },
+        {
+          timeoutMs: 120_000,
+          maxBytes: 2 * 1024 * 1024,
+          tooLargeMessage: "The MCP tool answer is too large to show here.",
+        },
+      );
+      if (!raw) return { ok: false, message: "The OpenCode service did not answer." };
+      if (!raw.ok) return mcpAppFailure(raw.status, raw.bytes.toString("utf8"));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw.bytes.toString("utf8"));
+      } catch {
+        return { ok: false, message: "The daemon returned an unreadable MCP tool answer." };
+      }
+      const result = normalizeMcpAppCallResult(parsed);
+      if (!result)
+        return { ok: false, message: "The daemon returned an unreadable MCP tool answer." };
+      return { ok: true, result };
+    },
     "mcp.add": (p) => {
       const name = str(p, "name");
       const config = p.config as Record<string, unknown> | undefined;
@@ -2252,11 +2466,38 @@ export function createRpcDispatcher(
       added: totals.added,
       removed: totals.removed,
     });
+    if (plan.length > 0 && plan.every((file) => isImagePath(file.absPath))) {
+      return showImageDiff(
+        plan.map((file) => ({
+          name: file.relative,
+          absPath: file.absPath,
+          status: file.status,
+        })),
+        title,
+        { leftRef: base },
+      );
+    }
     if (await workingDiffDocs.showChanges(plan, title, { leftRef: base })) return true;
     return workingDiffDocs.show(text, title);
   }
 
   const editorHandlers: HandlerMap = {
+    /**
+     * Pick a host folder to attach to a prompt. The V2 prompt wire accepts a
+     * directory URI and expands it as a non-recursive listing; the host returns
+     * a `file://` URL so the daemon validates it like any other attachment.
+     */
+    "files.pickFolder": async () => {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        openLabel: "Attach folder",
+      });
+      const uri = picked?.[0];
+      if (!uri) return undefined;
+      return { uri: uri.toString(), name: path.basename(uri.fsPath) };
+    },
     "url.open": async (p) => {
       const raw = str(p, "url");
       // The webview is a trust boundary: only http(s) leaves the machine.
@@ -2405,6 +2646,16 @@ export function createRpcDispatcher(
           added: totals.added,
           removed: totals.removed,
         });
+        if (plan.length > 0 && plan.every((file) => isImagePath(file.absPath))) {
+          return showImageDiff(
+            plan.map((file) => ({
+              name: file.relative,
+              absPath: file.absPath,
+              status: file.status,
+            })),
+            title,
+          );
+        }
         if (await workingDiffDocs.showChanges(plan, title)) return true;
         // Changes editor unavailable (no built-in Git / non-git VCS): fall back
         // to the raw patch document, fetched only now.
@@ -2422,6 +2673,18 @@ export function createRpcDispatcher(
         fileUri = vscode.Uri.file(file);
       else if (base) fileUri = vscode.Uri.file(path.join(base, file));
       else throw new Error("no base");
+      if (isImagePath(fileUri.fsPath)) {
+        return showImageDiff(
+          [
+            {
+              name: path.basename(fileUri.fsPath),
+              absPath: fileUri.fsPath,
+              status: "modified",
+            },
+          ],
+          `Image diff: ${path.basename(fileUri.fsPath)}`,
+        );
+      }
       try {
         const gitUri = fileUri.with({
           scheme: "git",

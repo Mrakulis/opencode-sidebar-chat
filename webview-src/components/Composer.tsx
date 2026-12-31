@@ -579,6 +579,33 @@ export function Composer(props: Props) {
     [props.inboxEdit?.busy],
   );
 
+  /** Attach a host folder (the daemon reads a non-recursive listing from it). */
+  const addFolder = useCallback(async () => {
+    if (props.inboxEdit?.busy) return;
+    try {
+      const picked = await rpc.call<{ uri?: string; name?: string } | undefined>(
+        "files.pickFolder",
+      );
+      const uri = picked?.uri;
+      if (!uri) return;
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setAttachments((a) => [
+        ...a,
+        {
+          id,
+          name: picked?.name ?? "folder",
+          mime: "inode/directory",
+          preview: "",
+          textPreview: "",
+          uri,
+        },
+      ]);
+    } catch (e) {
+      setError(errorMessage(e));
+      setTimeout(() => setError(undefined), 5000);
+    }
+  }, [props.inboxEdit?.busy]);
+
   const handlePaste = useCallback(
     (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const items = e.clipboardData?.items;
@@ -1152,6 +1179,16 @@ export function Composer(props: Props) {
               onClick={() => fileInputRef.current?.click()}
             >
               <Icon name="paperclip" />
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Attach folder (non-recursive listing of its contents)"
+              aria-label="Attach folder"
+              disabled={props.disabled}
+              onClick={() => void addFolder()}
+            >
+              <Icon name="folder" />
             </button>
             <button
               type="button"

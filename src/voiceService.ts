@@ -25,6 +25,7 @@ import {
   planVoiceSession,
   voicePageUrl,
   type DictationConfig,
+  type VoiceModelsAnswer,
   type VoiceQueueItem,
 } from "./voice";
 import type { SpeechDictateResult, VoiceOpenResult } from "./protocol";
@@ -44,6 +45,11 @@ export interface VoiceServiceDeps {
   catalogue(): Promise<string[]>;
   /** Integrations the server holds a usable key (or environment variable) for. */
   credentialedProviders(): Promise<string[]>;
+  /**
+   * The daemon's own voice models (`voice.models`, 2.1.3+), when the route is
+   * available. Optional so older hosts/tests keep the local-table fallback.
+   */
+  daemonModels?(): Promise<VoiceModelsAnswer | undefined>;
   /** The companion's address, and whether it can serve the page at all. */
   companionBaseUrl(): Promise<string | undefined>;
   /**
@@ -159,10 +165,14 @@ export class VoiceService {
   private async openNow(): Promise<VoiceOpenResult> {
     let models: string[];
     let providers: string[];
+    let daemon: VoiceModelsAnswer | undefined;
     try {
-      [models, providers] = await Promise.all([
+      [models, providers, daemon] = await Promise.all([
         this.deps.catalogue(),
         this.deps.credentialedProviders(),
+        this.deps.daemonModels
+          ? this.deps.daemonModels().catch(() => undefined)
+          : Promise.resolve(undefined),
       ]);
     } catch (error) {
       this.deps.log.error("voice: catalogue read failed", error);
@@ -177,6 +187,7 @@ export class VoiceService {
       preferred: this.deps.preferredModel(),
       models,
       credentialedProviders: providers,
+      ...(daemon && daemon.models.length > 0 ? { daemon } : {}),
     });
     if (plan.kind === "unavailable") {
       this.deps.log.debug(`voice: not offered (${plan.reason})`);
@@ -212,7 +223,12 @@ export class VoiceService {
     }
 
     try {
-      await this.deps.open(voicePageUrl(base, minted.token, plan.model));
+      await this.deps.open(
+        voicePageUrl(base, minted.token, plan.model, {
+          ...(plan.engine ? { engine: plan.engine } : {}),
+          ...(plan.transport ? { transport: plan.transport } : {}),
+        }),
+      );
     } catch (error) {
       return {
         kind: "unavailable",

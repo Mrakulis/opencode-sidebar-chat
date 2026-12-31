@@ -111,11 +111,13 @@ test("the discovery view reports transports and availability, and defaults to th
       ["gpt-live", "openai", true],
       ["gpt-realtime", "openai", true],
       ["grok-voice", "xai", false],
+      ["gemini-live", "google", false],
     ],
   );
   assert.deepEqual(openaiOnly.models[0]?.transports, ["webrtc"]);
   assert.deepEqual(openaiOnly.models[1]?.transports, ["webrtc", "websocket"]);
   assert.deepEqual(openaiOnly.models[2]?.transports, ["websocket"]);
+  assert.deepEqual(openaiOnly.models[3]?.transports, ["websocket"]);
   assert.equal(openaiOnly.models[0]?.reason, undefined);
 
   const xaiOnly = describeVoiceModels({ credentialedProviders: ["xai"] });
@@ -767,6 +769,97 @@ test("the daemon's engine list wins over the local table", () => {
   assert.equal(secondRow.workspace, "ws_1");
 });
 
+test("plan uses the daemon's engine and availability for Console and custom realtime models", () => {
+  const daemon = parseVoiceModelsAnswer({
+    models: [
+      {
+        model: "opencode/gpt-live",
+        name: "GPT Live",
+        provider: "opencode",
+        engine: "openai-live",
+        transports: ["webrtc"],
+        available: true,
+      },
+      {
+        model: "acme/custom-rt",
+        name: "Acme Realtime",
+        provider: "acme",
+        engine: "openai-realtime",
+        transports: ["websocket"],
+        available: true,
+      },
+      {
+        model: "google/gemini-3.8-live",
+        name: "Gemini Live",
+        provider: "google",
+        engine: "gemini-live",
+        transports: ["websocket"],
+        available: true,
+      },
+    ],
+    default: "opencode/gpt-live",
+  });
+  assert.deepEqual(
+    planVoiceSession({
+      enabled: true,
+      models: [],
+      credentialedProviders: [],
+      daemon,
+    }),
+    { kind: "ok", model: "opencode/gpt-live", engine: "openai-live", transport: "webrtc" },
+  );
+  assert.deepEqual(
+    planVoiceSession({
+      enabled: true,
+      preferred: "gemini-3.8-live",
+      models: [],
+      credentialedProviders: [],
+      daemon,
+    }),
+    { kind: "ok", model: "google/gemini-3.8-live", engine: "gemini-live", transport: "websocket" },
+  );
+  assert.deepEqual(
+    planVoiceSession({
+      enabled: true,
+      preferred: "acme/custom-rt",
+      models: [],
+      credentialedProviders: [],
+      daemon,
+    }),
+    { kind: "ok", model: "acme/custom-rt", engine: "openai-realtime", transport: "websocket" },
+  );
+  const none = planVoiceSession({
+    enabled: true,
+    models: [],
+    credentialedProviders: [],
+    daemon: parseVoiceModelsAnswer({
+      models: [
+        {
+          model: "opencode/gpt-live",
+          provider: "opencode",
+          engine: "openai-live",
+          transports: ["webrtc"],
+          available: false,
+        },
+      ],
+    }),
+  });
+  assert.equal(none.kind, "unavailable");
+  assert.match(none.kind === "unavailable" ? none.reason : "", /ready to start/);
+});
+
+test("voicePageUrl forwards the engine and transport hints", () => {
+  const url = new URL(
+    voicePageUrl("http://127.0.0.1:12421/", "abc.def", "google/gemini-3.8-live", {
+      engine: "gemini-live",
+      transport: "websocket",
+    }),
+  );
+  assert.equal(url.searchParams.get("engine"), "gemini-live");
+  assert.equal(url.searchParams.get("transport"), "websocket");
+  assert.equal(url.searchParams.get("model"), "google/gemini-3.8-live");
+});
+
 test("an unavailable provider without specific copy still gets a sentence", () => {
   const daemon = parseVoiceDaemonModels([
     { model: "gemini-3.8-live", provider: "google", transports: ["websocket"], available: false },
@@ -774,7 +867,7 @@ test("an unavailable provider without specific copy still gets a sentence", () =
   const view = describeVoiceModels({ credentialedProviders: [], daemon: { models: daemon } });
   const [row] = view.models;
   assert.ok(row);
-  assert.match(row.reason ?? "", /google/);
+  assert.match(row.reason ?? "", /Google API key/);
   assert.equal(view.default, undefined, "nothing available means no default");
 });
 
@@ -782,9 +875,47 @@ test("an empty daemon list falls back to the local table", () => {
   const view = describeVoiceModels({ credentialedProviders: ["openai"], daemon: { models: [] } });
   assert.deepEqual(
     view.models.map((row) => row.model),
-    ["gpt-live", "gpt-realtime", "grok-voice"],
+    ["gpt-live", "gpt-realtime", "grok-voice", "gemini-live"],
   );
   assert.equal(view.default, "gpt-live");
+});
+
+test("gemini model ids match the gemini-live engine, including versioned and prefixed ids", () => {
+  assert.equal(voiceEngineFor("gemini-3.8-live")?.id, "gemini-live");
+  assert.equal(voiceEngineFor("gemini-3.8-live-preview")?.provider, "google");
+  assert.equal(voiceEngineFor("google/gemini-3.8-live")?.transports.join(","), "websocket");
+  assert.equal(voiceEngineFor("grok-voice-3")?.id, "xai-realtime");
+  assert.deepEqual(voiceModelsIn(["gemini-3.8-live", "grok-voice-3", "gpt-live"]), [
+    "gpt-live",
+    "grok-voice-3",
+    "gemini-3.8-live",
+  ]);
+});
+
+test("daemon rows keep engine and name when the server reports them", () => {
+  const rows = parseVoiceDaemonModels([
+    {
+      model: "acme/custom-rt",
+      name: "Acme Realtime",
+      provider: "acme",
+      engine: "openai-realtime",
+      transports: ["websocket"],
+      available: true,
+    },
+  ]);
+  assert.deepEqual(rows, [
+    {
+      model: "acme/custom-rt",
+      name: "Acme Realtime",
+      provider: "acme",
+      engine: "openai-realtime",
+      transports: ["websocket"],
+      available: true,
+    },
+  ]);
+  const view = describeVoiceModels({ credentialedProviders: [], daemon: { models: rows } });
+  assert.equal(view.models[0]?.engine, "openai-realtime");
+  assert.equal(view.models[0]?.name, "Acme Realtime");
 });
 
 test("the daemon's own default is kept, and only when it is startable", () => {

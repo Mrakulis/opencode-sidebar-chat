@@ -7,6 +7,7 @@ import { isAssistant, isUser, rpc, type AnyMessage, type SessionSummary } from "
 import { formatWebSearchPrompt, parseWebCommand } from "./lib/websearch";
 import { isBtwCommand, parseBtwCommand } from "./lib/btw";
 import { isSideCommand, parseSideCommand } from "./lib/side";
+import { parseGoalChangedEvent, type GoalState } from "../src/goalState";
 import {
   contextPercent,
   formatCost,
@@ -88,6 +89,7 @@ import { CompanionDrawer } from "./components/CompanionDrawer";
 import { Composer } from "./components/Composer";
 import { StatusStrip } from "./components/StatusStrip";
 import { TodoStrip } from "./components/TodoStrip";
+import { GoalStrip } from "./components/GoalStrip";
 import { ConnectionGate, NoSessionsState } from "./components/ConnectionStates";
 import { Icon } from "./components/icons";
 import { SubagentsDrawer } from "./components/SubagentsDrawer";
@@ -800,6 +802,56 @@ export function App() {
     activeIdRef.current = activeId;
   }, [activeId]);
 
+  /** Goal plugin state for the active session (2.7 `/goal`): null hides the strip. */
+  const [goalAvailable, setGoalAvailable] = useState(false);
+  const [goal, setGoal] = useState<GoalState | null>(null);
+  const goalSeqRef = useRef(0);
+  const refreshGoal = useCallback(
+    async (sessionID: string | undefined, directory: string | undefined) => {
+      const seq = ++goalSeqRef.current;
+      if (!sessionID) {
+        setGoalAvailable(false);
+        setGoal(null);
+        return;
+      }
+      try {
+        const res = await rpc.call<{ available?: boolean; goal?: GoalState | null }>("goal.get", {
+          sessionID,
+          ...(directory ? { directory } : {}),
+        });
+        if (seq !== goalSeqRef.current) return;
+        setGoalAvailable(res?.available === true);
+        setGoal(res?.goal ?? null);
+      } catch {
+        if (seq !== goalSeqRef.current) return;
+        setGoalAvailable(false);
+        setGoal(null);
+      }
+    },
+    [],
+  );
+  useEffect(() => {
+    if (conn !== "connected") {
+      setGoalAvailable(false);
+      setGoal(null);
+      return;
+    }
+    void refreshGoal(activeId, composerDirectory);
+  }, [activeId, composerDirectory, conn, refreshGoal]);
+  const goalAction = useCallback(
+    async (action: "pause" | "resume" | "clear") => {
+      const sessionID = activeIdRef.current;
+      if (!sessionID) return;
+      try {
+        await rpc.call("session.command", { sessionID, command: "goal", args: action });
+        void refreshGoal(sessionID, workspaceDirRef.current);
+      } catch (e) {
+        setNotice(`Goal command failed: ${errorMessage(e)}`);
+      }
+    },
+    [refreshGoal, setNotice],
+  );
+
   /** `"providerID/id"` of the active session's bound model (failure tracking). */
   const activeModelKeyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -1439,6 +1491,14 @@ export function App() {
         case "event": {
           const evt = msg.event as { type?: string; data?: { sessionID?: string } } | undefined;
           if (!evt?.type) break;
+          if (evt.type === "rpc.opencode.goal.changed") {
+            const changed = parseGoalChangedEvent(evt);
+            if (changed && changed.sessionID === activeIdRef.current) {
+              setGoalAvailable(true);
+              setGoal(changed.goal);
+            }
+            break;
+          }
           const sid = evt.data?.sessionID;
 
           // Sounds: finish + permission chimes for background sessions only.
@@ -3309,7 +3369,14 @@ export function App() {
           />
         )}
 
-        {mcpOpen && <McpDrawer onClose={() => setMcpOpen(false)} refreshTick={ticks.mcp} />}
+        {mcpOpen && (
+          <McpDrawer
+            onClose={() => setMcpOpen(false)}
+            refreshTick={ticks.mcp}
+            sessionID={activeId}
+            directory={composerDirectory}
+          />
+        )}
 
         {helpOpen && <HelpDrawer entries={slashBuiltins} onClose={() => setHelpOpen(false)} />}
 
@@ -3420,6 +3487,7 @@ export function App() {
             onClose={() => setUsageOpen(false)}
             workspaceDir={workspaceDir}
             activeId={activeId}
+            messages={messages}
           />
         )}
         {companionOpen && (
@@ -3462,6 +3530,9 @@ export function App() {
         }
       />
 
+      {activeId && goalAvailable && goal && (
+        <GoalStrip goal={goal} onAction={(action) => void goalAction(action)} />
+      )}
       {activeId && <TodoStrip key={activeId} todos={todos} />}
 
       {stripVisible && childSubs.length > 0 && (

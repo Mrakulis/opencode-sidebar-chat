@@ -45,6 +45,26 @@ const fakeVscode = {
   window: {
     activeTextEditor: undefined,
     state: { focused: true },
+    showOpenDialog: async () => [
+      {
+        fsPath: "D:/proj/src",
+        toString: () => "file:///D:/proj/src",
+      },
+    ],
+    createWebviewPanel: (_viewType: string, title: string) => {
+      const panel = {
+        title,
+        webview: {
+          html: "",
+          onDidDispose: () => ({ dispose: () => undefined }),
+        },
+        reveal: () => undefined,
+        dispose: () => undefined,
+        onDidDispose: () => ({ dispose: () => undefined }),
+      };
+      previewPanels.push(panel);
+      return panel;
+    },
     createOutputChannel: () => ({
       info: () => undefined,
       debug: () => undefined,
@@ -64,6 +84,7 @@ const fakeVscode = {
   },
   commands: { executeCommand: async () => undefined },
   ConfigurationTarget: { Global: 1 },
+  ViewColumn: { Active: -1 },
 };
 
 const require = createRequire(import.meta.url);
@@ -88,6 +109,8 @@ before(async () => {
   };
   ({ createRpcDispatcher } = await import("../src/rpc"));
 });
+
+const previewPanels: Array<{ title: string; webview: { html: string } }> = [];
 
 const fakeLog = {
   info: () => undefined,
@@ -157,6 +180,7 @@ function fakeResponse(status: number, body: string): Response {
             ? String(bytes.length)
             : null,
     },
+    text: async () => body,
     arrayBuffer: async () =>
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   } as unknown as Response;
@@ -262,5 +286,141 @@ describe("editor-tab RPC handlers", () => {
     assert.equal(result.ok, false);
     assert.match(result.message ?? "", /2\.7\.0/);
     assert.equal(calls.length, 0);
+  });
+
+  it("mcp.resource.read previews safely and mcp.app.call returns structured results", async () => {
+    const { dispatcher } = setup();
+    const seen: Array<{ url: string; body: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const body = typeof init?.body === "string" ? init.body : "";
+      seen.push({ url, body });
+      if (url.includes("/app/resource")) {
+        return fakeResponse(
+          200,
+          JSON.stringify({
+            data: {
+              server: "docs",
+              uri: "ui://chart",
+              contents: [{ type: "text", text: "<b>chart</b>", mimeType: "text/html" }],
+            },
+          }),
+        );
+      }
+      return fakeResponse(
+        200,
+        JSON.stringify({
+          data: { isError: false, content: [{ type: "text", text: "ok" }] },
+        }),
+      );
+    }) as typeof fetch;
+
+    const read = await dispatcher.handle(
+      callRpc("mcp.resource.read", {
+        server: "docs",
+        uri: "ui://chart",
+        sessionID: "ses_1",
+      }),
+    );
+    assert.equal(read.ok, true);
+    assert.deepEqual(read.result, { ok: true, opened: "preview", parts: 1 });
+    assert.match(seen[0]?.url ?? "", /\/api\/experimental\/mcp\/docs\/app\/resource/);
+    assert.deepEqual(JSON.parse(seen[0]?.body ?? "{}"), {
+      sessionID: "ses_1",
+      uri: "ui://chart",
+    });
+    const panel = previewPanels[previewPanels.length - 1];
+    assert.ok(panel);
+    assert.match(panel.webview.html, /script-src 'none'/);
+    assert.match(panel.webview.html, /<iframe class="mcp-html" sandbox=""/);
+
+    const called = await dispatcher.handle(
+      callRpc("mcp.app.call", {
+        server: "docs",
+        name: "chart",
+        sessionID: "ses_1",
+        arguments: { points: 3 },
+      }),
+    );
+    assert.equal(called.ok, true);
+    assert.deepEqual(called.result, {
+      ok: true,
+      result: { isError: false, content: [{ type: "text", text: "ok" }] },
+    });
+    assert.deepEqual(JSON.parse(seen[1]?.body ?? "{}"), {
+      sessionID: "ses_1",
+      name: "chart",
+      arguments: { points: 3 },
+    });
+  });
+
+  it("mcp handlers validate input and explain a missing flag or old daemon", async () => {
+    const { dispatcher } = setup();
+    const noSession = await dispatcher.handle(
+      callRpc("mcp.resource.read", { server: "docs", uri: "ui://chart" }),
+    );
+    assert.equal((noSession.result as { ok?: boolean }).ok, false);
+    assert.match((noSession.result as { message?: string }).message ?? "", /Open a session/);
+    globalThis.fetch = (async () => fakeResponse(404, "404 page not found")) as typeof fetch;
+    const unsupported = await dispatcher.handle(
+      callRpc("mcp.app.call", { server: "docs", name: "chart", sessionID: "ses_1" }),
+    );
+    assert.equal((unsupported.result as { ok?: boolean }).ok, false);
+    assert.match((unsupported.result as { message?: string }).message ?? "", /mcp_apps/);
+    const badArgs = await dispatcher.handle(
+      callRpc("mcp.app.call", {
+        server: "docs",
+        name: "chart",
+        sessionID: "ses_1",
+        arguments: [1, 2],
+      }),
+    );
+    assert.equal((badArgs.result as { ok?: boolean }).ok, false);
+    assert.match((badArgs.result as { message?: string }).message ?? "", /JSON object/);
+  });
+
+  it("goal.get reads the plugin RPC and explains an absent goal plugin", async () => {
+    const { dispatcher } = setup();
+    globalThis.fetch = (async () =>
+      fakeResponse(
+        200,
+        JSON.stringify({
+          output: {
+            id: "g1",
+            objective: "Finish the release",
+            status: "active",
+            rounds: 2,
+            maxRounds: 50,
+            updatedAt: 10,
+          },
+        }),
+      )) as typeof fetch;
+    const res = await dispatcher.handle(
+      callRpc("goal.get", { sessionID: "ses_1", directory: "D:/proj" }),
+    );
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.result, {
+      available: true,
+      goal: {
+        id: "g1",
+        objective: "Finish the release",
+        status: "active",
+        rounds: 2,
+        maxRounds: 50,
+        updatedAt: 10,
+      },
+    });
+    globalThis.fetch = (async () => fakeResponse(404, "404 page not found")) as typeof fetch;
+    const absent = await dispatcher.handle(callRpc("goal.get", { sessionID: "ses_1" }));
+    const result = absent.result as { available?: boolean; message?: string };
+    assert.equal(result.available, false);
+    assert.match(result.message ?? "", /goal plugin/);
+  });
+
+  it("files.pickFolder returns a file URI for the selected folder", async () => {
+    const { dispatcher } = setup();
+    const res = await dispatcher.handle(callRpc("files.pickFolder"));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.result, { uri: "file:///D:/proj/src", name: "src" });
   });
 });

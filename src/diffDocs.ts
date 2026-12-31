@@ -31,6 +31,21 @@ export class DiffPreviewDocs implements vscode.Disposable {
     const abs = path.isAbsolute(fileDiff.file) ? fileDiff.file : path.join(baseDir, fileDiff.file);
     const fileUri = vscode.Uri.file(abs);
 
+    // The permission payload is a text patch; an image's proposed bytes are not
+    // in it, so there is nothing to render as a before/after diff yet. Say that
+    // plainly and open the current file instead of an empty diff editor.
+    if (/\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(abs)) {
+      void vscode.window.showInformationMessage(
+        "OpenCode: image changes cannot be previewed before they are applied. Apply the change, then review it from Working changes.",
+      );
+      try {
+        await vscode.commands.executeCommand("vscode.open", fileUri);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     let original = "";
     try {
       original = new TextDecoder().decode(await vscode.workspace.fs.readFile(fileUri));

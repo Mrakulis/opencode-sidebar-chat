@@ -35,6 +35,19 @@ import {
 import { Drawer } from "./Drawer";
 import { SkeletonRows } from "./Loading";
 
+/** One per-model settings draft, string-shaped for the form controls. */
+interface ModelSettingsDraft {
+  compaction?: string;
+  encoding?: string;
+  reasoning?: string;
+  reasoningToggle?: string;
+  reasoningEffort?: string;
+  reasoningBudgetMin?: string;
+  reasoningBudgetMax?: string;
+  temperature?: string;
+  tools?: string;
+}
+
 interface Props {
   onClose(): void;
   refreshTick?: number;
@@ -124,11 +137,9 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
   const [settingsQuery, setSettingsQuery] = useState("");
   const [settingsDraft, setSettingsDraft] = useState<Record<string, string>>({});
   const [settingsModels, setSettingsModels] = useState<
-    Array<{ id: string; name: string; enabled: boolean }>
+    Array<{ id: string; name: string; enabled: boolean; capabilities?: Record<string, unknown> }>
   >([]);
-  const [modelDrafts, setModelDrafts] = useState<
-    Record<string, { compaction?: string; encoding?: string }>
-  >({});
+  const [modelDrafts, setModelDrafts] = useState<Record<string, ModelSettingsDraft>>({});
 
   const connected = useMemo(() => connectedProviders(providers), [providers]);
   const { local, remote } = useMemo(() => splitByLocality(connected), [connected]);
@@ -508,6 +519,7 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
           name: string;
           settings: Record<string, unknown>;
           enabled: boolean;
+          capabilities?: Record<string, unknown>;
         }>;
         discovery?: { format?: unknown; path?: unknown };
       }>("providers.settings", { providerID });
@@ -547,13 +559,43 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
       // Keep every model, enabled or not: the detail's line reports "12 of 28
       // enabled", and filtering here made it always read "12 of 12".
       const models = res.models ?? [];
-      setSettingsModels(models.map((m) => ({ id: m.id, name: m.name, enabled: m.enabled })));
-      const drafts: Record<string, { compaction?: string; encoding?: string }> = {};
+      setSettingsModels(
+        models.map((m) => ({
+          id: m.id,
+          name: m.name,
+          enabled: m.enabled,
+          ...(m.capabilities ? { capabilities: m.capabilities } : {}),
+        })),
+      );
+      const drafts: Record<string, ModelSettingsDraft> = {};
       for (const m of models) {
         const compactionKind = (m.settings.compaction as { type?: unknown } | undefined)?.type;
+        const caps = m.capabilities ?? {};
+        const reasoning =
+          caps.reasoning && typeof caps.reasoning === "object" && !Array.isArray(caps.reasoning)
+            ? (caps.reasoning as Record<string, unknown>)
+            : undefined;
+        const budget =
+          reasoning?.budget &&
+          typeof reasoning.budget === "object" &&
+          !Array.isArray(reasoning.budget)
+            ? (reasoning.budget as Record<string, unknown>)
+            : undefined;
         drafts[m.id] = {
           compaction: typeof compactionKind === "string" ? compactionKind : "",
           encoding: typeof m.settings.encoding === "string" ? m.settings.encoding : "",
+          reasoning:
+            reasoning?.supported === true ? "on" : reasoning?.supported === false ? "off" : "",
+          reasoningToggle:
+            reasoning?.toggle === true ? "on" : reasoning?.toggle === false ? "off" : "",
+          reasoningEffort: Array.isArray(reasoning?.effort)
+            ? reasoning.effort.filter((v): v is string => typeof v === "string").join(", ")
+            : "",
+          reasoningBudgetMin: typeof budget?.min === "number" ? String(budget.min) : "",
+          reasoningBudgetMax: typeof budget?.max === "number" ? String(budget.max) : "",
+          temperature:
+            typeof caps.temperature === "boolean" ? (caps.temperature ? "on" : "off") : "",
+          tools: typeof caps.tools === "boolean" ? (caps.tools ? "on" : "off") : "",
         };
       }
       setModelDrafts(drafts);
@@ -617,6 +659,59 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
       if (draft.compaction)
         patch.compaction = draft.compaction === "clear" ? null : draft.compaction;
       if (draft.encoding) patch.encoding = draft.encoding === "clear" ? null : draft.encoding;
+      const caps: Record<string, unknown> = {};
+      if (draft.reasoning === "clear") caps.reasoning = null;
+      else if (draft.reasoning === "off") caps.reasoning = { supported: false };
+      else if (draft.reasoning === "on") {
+        const reasoning: Record<string, unknown> = { supported: true };
+        if (draft.reasoningToggle) {
+          reasoning.toggle =
+            draft.reasoningToggle === "clear" ? null : draft.reasoningToggle === "on";
+        }
+        const effort = (draft.reasoningEffort ?? "").trim();
+        if (effort) {
+          if (effort.toLowerCase() === "clear") {
+            reasoning.effort = null;
+          } else {
+            const levels = effort
+              .split(",")
+              .map((level) => level.trim())
+              .filter((level) => level.length > 0);
+            if (levels.length === 0) {
+              setError("reasoning effort must name at least one level, such as low, high");
+              return;
+            }
+            reasoning.effort = levels;
+          }
+        }
+        const budget: Record<string, unknown> = {};
+        for (const [key, raw] of [
+          ["min", draft.reasoningBudgetMin],
+          ["max", draft.reasoningBudgetMax],
+        ] as const) {
+          const text = (raw ?? "").trim();
+          if (!text) continue;
+          if (text.toLowerCase() === "clear") {
+            budget[key] = null;
+            continue;
+          }
+          const value = Number(text);
+          if (!Number.isInteger(value) || value < 0) {
+            setError(`reasoning budget ${key} must be a non-negative whole number, or clear`);
+            return;
+          }
+          budget[key] = value;
+        }
+        if (Object.keys(budget).length > 0) reasoning.budget = budget;
+        caps.reasoning = reasoning;
+      }
+      if (draft.temperature) {
+        caps.temperature = draft.temperature === "clear" ? null : draft.temperature === "on";
+      }
+      if (draft.tools) {
+        caps.tools = draft.tools === "clear" ? null : draft.tools === "on";
+      }
+      if (Object.keys(caps).length > 0) patch.capabilities = caps;
       if (Object.keys(patch).length === 0) continue;
       const prefix = `${providerID}/`;
       models[modelID.startsWith(prefix) ? modelID.slice(prefix.length) : modelID] = patch;
@@ -786,16 +881,17 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
   };
 
   /** The provider/model settings editor block. */
-  /** Per-model compaction and encoding overrides, shared by the models view. */
+  /** Per-model compaction, encoding and capability overrides, shared by the models view. */
   const renderModelOverrides = () => {
     const modelSelect = (
       modelID: string,
-      field: "compaction" | "encoding",
+      field: keyof ModelSettingsDraft,
       options: Array<{ value: string; label: string }>,
       current: string,
     ) => (
       <select
         className="search"
+        aria-label={`${field} for model`}
         value={current}
         onChange={(e) =>
           setModelDrafts((d) => ({
@@ -811,12 +907,32 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
         ))}
       </select>
     );
+    const modelText = (modelID: string, field: keyof ModelSettingsDraft, placeholder: string) => (
+      <input
+        className="search"
+        aria-label={`${field} for model`}
+        placeholder={placeholder}
+        value={modelDrafts[modelID]?.[field] ?? ""}
+        onChange={(e) =>
+          setModelDrafts((d) => ({
+            ...d,
+            [modelID]: { ...(d[modelID] ?? {}), [field]: e.target.value },
+          }))
+        }
+      />
+    );
     const q = settingsQuery.trim().toLowerCase();
     const modelHits = q
       ? settingsModels.filter(
           (m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q),
         )
-      : settingsModels.filter((m) => modelDrafts[m.id]?.compaction || modelDrafts[m.id]?.encoding);
+      : settingsModels.filter((m) => {
+          const draft = modelDrafts[m.id];
+          return (
+            draft !== undefined &&
+            Object.values(draft).some((value) => typeof value === "string" && value.length > 0)
+          );
+        });
     return (
       <div className="settings-models">
         <input
@@ -859,6 +975,57 @@ export function ProvidersDrawer({ onClose, refreshTick = 0, onOpenMcp }: Props) 
                   { value: "clear", label: "encoding: clear" },
                 ],
                 draft.encoding ?? "",
+              )}
+              {modelSelect(
+                m.id,
+                "reasoning",
+                [
+                  { value: "", label: "reasoning: unchanged" },
+                  { value: "on", label: "reasoning: supported" },
+                  { value: "off", label: "reasoning: unsupported" },
+                  { value: "clear", label: "reasoning: clear" },
+                ],
+                draft.reasoning ?? "",
+              )}
+              {modelSelect(
+                m.id,
+                "temperature",
+                [
+                  { value: "", label: "temperature: unchanged" },
+                  { value: "on", label: "temperature: supported" },
+                  { value: "off", label: "temperature: unsupported" },
+                  { value: "clear", label: "temperature: clear" },
+                ],
+                draft.temperature ?? "",
+              )}
+              {modelSelect(
+                m.id,
+                "tools",
+                [
+                  { value: "", label: "tools: unchanged" },
+                  { value: "on", label: "tools: supported" },
+                  { value: "off", label: "tools: unsupported" },
+                  { value: "clear", label: "tools: clear" },
+                ],
+                draft.tools ?? "",
+              )}
+              {draft.reasoning === "on" && (
+                <div className="settings-model-caps">
+                  {modelSelect(
+                    m.id,
+                    "reasoningToggle",
+                    [
+                      { value: "", label: "toggle: default" },
+                      { value: "on", label: "toggle: on" },
+                      { value: "off", label: "toggle: off" },
+                      { value: "clear", label: "toggle: clear" },
+                    ],
+                    draft.reasoningToggle ?? "",
+                  )}
+                  {modelText(m.id, "reasoningEffort", "effort: low, high (or clear)")}
+                  {modelText(m.id, "reasoningBudgetMin", "budget min (or clear)")}
+                  {modelText(m.id, "reasoningBudgetMax", "budget max (or clear)")}
+                </div>
               )}
             </div>
           );

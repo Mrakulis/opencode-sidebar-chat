@@ -495,6 +495,9 @@
         var params = new URLSearchParams(window.location.search);
         var token = params.get("t") || "";
         var modelParam = (params.get("model") || "").trim();
+        var engineParam = (params.get("engine") || "").trim();
+        var transportParam = (params.get("transport") || "").trim();
+        if (transportParam !== "webrtc" && transportParam !== "websocket") transportParam = "";
 
         try {
           window.history.replaceState(
@@ -519,7 +522,9 @@
         var state = {
           phase: "idle",
           model: modelParam || DEFAULT_MODEL,
-          family: modelFamily(modelParam || DEFAULT_MODEL),
+          engine: engineParam || "",
+          family: engineParam || modelFamily(modelParam || DEFAULT_MODEL),
+          transportParam: transportParam,
           report: true,
           // Send each finished request into the session (a Voice delegation) rather
           // than staging a transcript. On by default: a call that cannot act is
@@ -558,25 +563,47 @@
         // ---------------------------------------------------------- model capability
 
         function modelFamily(id) {
-          if (id === "gpt-live" || id.indexOf("gpt-live-") === 0) return "openai-live";
-          if (id === "grok-voice" || id.indexOf("grok-voice-") === 0) return "xai";
-          if (id === "gpt-realtime" || id.indexOf("gpt-realtime-") === 0) return "openai-realtime";
-          return "unknown";
+          var bare = id.indexOf("/") >= 0 ? id.slice(id.lastIndexOf("/") + 1) : id;
+          if (bare === "gpt-live" || bare.indexOf("gpt-live-") === 0) return "openai-live";
+          if (
+            bare === "grok-voice" ||
+            bare.indexOf("grok-voice-") === 0 ||
+            bare.indexOf("xai") === 0
+          )
+            return "xai-realtime";
+          if (bare === "gpt-realtime" || bare.indexOf("gpt-realtime-") === 0)
+            return "openai-realtime";
+          if (
+            bare === "gemini-live" ||
+            (bare.indexOf("gemini-") === 0 && bare.indexOf("-live") !== -1)
+          )
+            return "gemini-live";
+          return "openai-realtime";
         }
 
         function transportKind(family) {
-          // grok-voice is WebSocket only and gpt-live is WebRTC only; gpt-realtime
-          // prefers WebRTC. There is no fallback between them: a voice token is spent
-          // by the first session call, so a second attempt on the same link is a 409.
-          return family === "xai" ? "websocket" : "webrtc";
+          // A transport chosen by the daemon is authoritative (it also covers
+          // openai-realtime over WebSocket). Otherwise: grok-voice (xAI) and
+          // Gemini Live are WebSocket only, gpt-live is WebRTC only, and
+          // gpt-realtime prefers WebRTC. There is no fallback between them: a
+          // voice token is spent by the first session call, so a second attempt
+          // on the same link is a 409.
+          if (state.transportParam) return state.transportParam;
+          if (family === "openai-live" || family === "openai-realtime") return "webrtc";
+          if (family === "xai-realtime" || family === "gemini-live") return "websocket";
+          return "webrtc";
         }
 
         function familyLabel(family) {
           if (family === "openai-live")
             return "OpenAI Live over WebRTC. This model does not support WebSocket on the server.";
-          if (family === "openai-realtime") return "OpenAI Realtime over WebRTC.";
-          if (family === "xai") return "xAI Grok Voice over WebSocket. This path is experimental.";
-          return "Unrecognized model id. Trying OpenAI WebRTC.";
+          if (family === "openai-realtime")
+            return state.transportParam === "websocket"
+              ? "OpenAI Realtime over WebSocket."
+              : "OpenAI Realtime over WebRTC.";
+          if (family === "xai-realtime") return "xAI Realtime over WebSocket.";
+          if (family === "gemini-live") return "Gemini Live over WebSocket.";
+          return "Unrecognized voice engine. Trying OpenAI WebRTC.";
         }
 
         // -------------------------------------------------------------- companion IO
@@ -1096,6 +1123,9 @@
 
         function onSocketClosed(session, socket) {
           if (!isLive(session) || session.ws !== socket) return;
+          if (typeof session.geminiSetupReject === "function") {
+            session.geminiSetupReject("The voice connection closed before the session was ready.");
+          }
           onTransportFailure(session, "The voice connection closed.");
         }
 
@@ -1203,6 +1233,77 @@
           return "";
         }
 
+        function mergeTranscript(previous, next) {
+          if (!previous) return next;
+          if (next.indexOf(previous) === 0) return next;
+          if (previous.indexOf(next) === 0) return previous;
+          return previous + next;
+        }
+
+        // Gemini Live (`BidiGenerateContent`) WebSocket messages are a different
+        // envelope: `setupComplete`, `serverContent` with `modelTurn`/transcriptions.
+        function handleGeminiMessage(session, event) {
+          if (event.setupComplete) {
+            session.audioReady = true;
+            if (typeof session.geminiSetupResolve === "function") session.geminiSetupResolve();
+            markConnected();
+            return;
+          }
+          if (event.goAway) return;
+          var content = event.serverContent;
+          if (!content || typeof content !== "object") return;
+          if (
+            content.inputTranscription &&
+            typeof content.inputTranscription.text === "string" &&
+            content.inputTranscription.text
+          ) {
+            session.geminiInput = mergeTranscript(
+              session.geminiInput,
+              content.inputTranscription.text,
+            );
+          }
+          if (
+            content.outputTranscription &&
+            typeof content.outputTranscription.text === "string" &&
+            content.outputTranscription.text
+          ) {
+            session.geminiOutput = mergeTranscript(
+              session.geminiOutput,
+              content.outputTranscription.text,
+            );
+            setPartial(session.geminiOutput);
+          }
+          if (
+            content.modelTurn &&
+            Array.isArray(content.modelTurn.parts) &&
+            session.playCtx
+          ) {
+            for (var i = 0; i < content.modelTurn.parts.length; i++) {
+              var part = content.modelTurn.parts[i];
+              if (part && part.inlineData && typeof part.inlineData.data === "string") {
+                try {
+                  playPcm16(session, base64ToBytes(part.inlineData.data));
+                } catch (err) {
+                  // A malformed audio frame is skipped; the call continues.
+                }
+              }
+            }
+          }
+          if (content.turnComplete) {
+            if (session.geminiInput) {
+              addSegment("user", session.geminiInput);
+              session.geminiInput = "";
+            }
+            if (session.geminiOutput) {
+              clearPartial();
+              addSegment("assistant", session.geminiOutput);
+              session.geminiOutput = "";
+            } else {
+              clearPartial();
+            }
+          }
+        }
+
         function handleProviderMessage(session, data) {
           if (!isLive(session)) return;
           if (typeof data !== "string") return; // The transcript protocol is JSON text only.
@@ -1212,7 +1313,12 @@
           } catch (err) {
             return;
           }
-          if (!event || typeof event.type !== "string") return;
+          if (!event || typeof event !== "object") return;
+          if (state.family === "gemini-live") {
+            handleGeminiMessage(session, event);
+            return;
+          }
+          if (typeof event.type !== "string") return;
           var type = event.type;
 
           if (type === "session.created" || type === "session.updated") {
@@ -1342,7 +1448,13 @@
 
         function flushCapture(session) {
           var socket = session.ws;
-          if (!socket || socket.readyState !== 1 || !isLive(session) || !session.captureCtx) {
+          if (
+            !socket ||
+            socket.readyState !== 1 ||
+            !isLive(session) ||
+            !session.captureCtx ||
+            (state.family === "gemini-live" && !session.audioReady)
+          ) {
             session.capturePending = [];
             return;
           }
@@ -1361,6 +1473,19 @@
             offset += pending[i].length;
           }
 
+          if (state.family === "gemini-live") {
+            var geminiRate = resample(merged, session.captureCtx.sampleRate, 16000);
+            if (!geminiRate.length) return;
+            sendSocketJson(socket, {
+              realtimeInput: {
+                audio: {
+                  data: floatToPcm16Base64(geminiRate),
+                  mimeType: "audio/pcm;rate=16000",
+                },
+              },
+            });
+            return;
+          }
           var ready = resample(merged, session.captureCtx.sampleRate, CAPTURE_RATE);
           if (!ready.length) return;
           sendSocketJson(socket, {
@@ -1463,6 +1588,29 @@
           });
         }
 
+        function waitForGeminiSetup(session) {
+          return new Promise(function (resolve, reject) {
+            function cleanup() {
+              clearTimeout(timer);
+              if (session.geminiSetupResolve === ready) session.geminiSetupResolve = null;
+              session.geminiSetupReject = null;
+            }
+            function ready() {
+              cleanup();
+              resolve();
+            }
+            var timer = setTimeout(function () {
+              cleanup();
+              reject(localError("Gemini Live did not confirm the session setup."));
+            }, SOCKET_OPEN_TIMEOUT_MS);
+            session.geminiSetupResolve = ready;
+            session.geminiSetupReject = function (message) {
+              cleanup();
+              reject(localError(message || "Gemini Live setup failed."));
+            };
+          });
+        }
+
         async function openWebSocket(session) {
           if (typeof window.WebSocket !== "function")
             throw localError("This browser cannot open a WebSocket audio stream.");
@@ -1480,10 +1628,23 @@
 
           var socket;
           try {
-            socket = new WebSocket(transport.url, [
-              "realtime",
-              "openai-insecure-api-key." + transport.token,
-            ]);
+            if (state.family === "gemini-live") {
+              // Gemini's ephemeral token is passed as an access_token query
+              // parameter; the broker already embedded the setup in the token,
+              // so no setup frame is sent and setupComplete is awaited below.
+              var separator = transport.url.indexOf("?") >= 0 ? "&" : "?";
+              socket = new WebSocket(
+                transport.url +
+                  separator +
+                  "access_token=" +
+                  encodeURIComponent(transport.token),
+              );
+            } else {
+              socket = new WebSocket(transport.url, [
+                "realtime",
+                "openai-insecure-api-key." + transport.token,
+              ]);
+            }
           } catch (err) {
             throw localError("The realtime connection could not be created.");
           }
@@ -1492,6 +1653,8 @@
             handleProviderMessage(session, event.data);
           };
 
+          var geminiSetup =
+            state.family === "gemini-live" ? waitForGeminiSetup(session) : null;
           await waitForSocketOpen(socket);
           if (!isLive(session) || session.ws !== socket) return;
 
@@ -1499,6 +1662,9 @@
           socket.onclose = function () {
             onSocketClosed(session, socket);
           };
+
+          if (geminiSetup) await geminiSetup;
+          if (!isLive(session) || session.ws !== socket) return;
 
           await startCapture(session);
           startPlayback(session);
@@ -1582,7 +1748,7 @@
         function updateModelUi() {
           modelEl.textContent = state.model;
           familyEl.textContent = familyLabel(state.family);
-          badgeEl.hidden = state.family !== "xai";
+          badgeEl.hidden = state.family !== "xai-realtime";
         }
 
         function init() {

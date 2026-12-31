@@ -20,6 +20,7 @@ import { mergeConfigLayers, mcpServerEntries } from "./configLayers";
 import { GO_AUTH_ENTRY, GO_CONSOLE_INTEGRATION } from "./goUsage";
 import { isChatModel } from "./modelTypes";
 import { parseSpeechCatalog } from "./speech";
+import { parseVoiceModelsAnswer, type VoiceModelsAnswer } from "./voice";
 
 /**
  * The ONLY module that calls the OpenCode V2 client.
@@ -975,6 +976,14 @@ export function createApi({ getClient }: ApiAdapterDeps) {
     speechModels: async () => {
       const rows = asRows<ModelRow>(await getClient().model.list());
       return parseSpeechCatalog(rows);
+    },
+    /** The daemon's own voice engine list (2.1.3+), or undefined when absent. */
+    voiceModels: async (): Promise<VoiceModelsAnswer | undefined> => {
+      try {
+        return parseVoiceModelsAnswer(await getClient().experimental.voice.models());
+      } catch {
+        return undefined;
+      }
     },
     agents: async (): Promise<AgentInfo[]> => {
       const rows = asRows<AgentInfo>(await getClient().agent.list());

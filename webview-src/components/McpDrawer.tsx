@@ -22,13 +22,16 @@ type CodemodeMap = Record<string, boolean>;
 interface Props {
   onClose(): void;
   refreshTick?: number;
+  /** Active session, needed by the MCP app resource/tool routes. */
+  sessionID?: string;
+  directory?: string;
 }
 
 /**
  * Live MCP server management. Changes apply to the running service; they are
  * runtime-scoped (the service's own config), so the drawer says so.
  */
-export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
+export function McpDrawer({ onClose, refreshTick = 0, sessionID, directory }: Props) {
   const [servers, setServers] = useState<McpServerRow[]>([]);
   const [codemode, setCodemode] = useState<CodemodeMap>({});
   const [error, setError] = useState<string | undefined>(undefined);
@@ -83,6 +86,101 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
     }>
   >([]);
   const [showResources, setShowResources] = useState(false);
+  // MCP app routes (2.5.0, experimental.mcp_apps): resource reads and tool calls.
+  const [resourceBusy, setResourceBusy] = useState<string | undefined>(undefined);
+  const [resourceNote, setResourceNote] = useState<string | undefined>(undefined);
+  const [resourceError, setResourceError] = useState<string | undefined>(undefined);
+  const [appServer, setAppServer] = useState("");
+  const [appTool, setAppTool] = useState("");
+  const [appArgs, setAppArgs] = useState("");
+  const [appBusy, setAppBusy] = useState(false);
+  const [appError, setAppError] = useState<string | undefined>(undefined);
+  const [appOutput, setAppOutput] = useState<string | undefined>(undefined);
+  const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+  const effectiveServer = appServer || servers[0]?.name || "";
+
+  const readResource = async (server: string, uri: string, name: string): Promise<void> => {
+    const key = `${server}\u0000${uri}`;
+    setResourceBusy(key);
+    setResourceError(undefined);
+    setResourceNote(undefined);
+    try {
+      const res = await rpc.call<{ ok?: boolean; message?: string; parts?: number }>(
+        "mcp.resource.read",
+        {
+          server,
+          uri,
+          ...(sessionID ? { sessionID } : {}),
+          ...(directory ? { directory } : {}),
+        },
+      );
+      if (res?.ok === false) {
+        setResourceError(res.message ?? "The MCP resource could not be read.");
+        return;
+      }
+      const parts = typeof res?.parts === "number" ? res.parts : 0;
+      setResourceNote(
+        `Opened ${name} in a preview tab (${parts} part${parts === 1 ? "" : "s"}). Scripts are disabled in the preview.`,
+      );
+    } catch (e) {
+      setResourceError(errText(e));
+    } finally {
+      setResourceBusy(undefined);
+    }
+  };
+
+  const callApp = async (): Promise<void> => {
+    if (appBusy) return;
+    const server = effectiveServer;
+    const name = appTool.trim();
+    if (!server) {
+      setAppError("Choose an MCP server first.");
+      return;
+    }
+    if (!name) {
+      setAppError("Enter the MCP tool name to call.");
+      return;
+    }
+    let args: Record<string, unknown> | undefined;
+    if (appArgs.trim()) {
+      try {
+        const parsed = JSON.parse(appArgs) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          setAppError("Arguments must be a JSON object.");
+          return;
+        }
+        args = parsed as Record<string, unknown>;
+      } catch {
+        setAppError("Arguments must be valid JSON.");
+        return;
+      }
+    }
+    setAppBusy(true);
+    setAppError(undefined);
+    setAppOutput(undefined);
+    try {
+      const res = await rpc.call<{ ok?: boolean; message?: string; result?: unknown }>(
+        "mcp.app.call",
+        {
+          server,
+          name,
+          ...(sessionID ? { sessionID } : {}),
+          ...(directory ? { directory } : {}),
+          ...(args ? { arguments: args } : {}),
+        },
+      );
+      if (res?.ok === false) {
+        setAppError(res.message ?? "The MCP tool call failed.");
+        return;
+      }
+      setAppOutput(JSON.stringify(res?.result ?? null, null, 2));
+    } catch (e) {
+      setAppError(errText(e));
+    } finally {
+      setAppBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!showResources) return;
     void rpc
@@ -611,25 +709,50 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
       {showResources && (
         <>
           <div className="menu-section">mcp resources</div>
-          {resources.length === 0 && <div className="drawer-empty">No resources reported.</div>}
-          {resources.map((r, i) => (
-            <div key={`${r.uri}:${i}`} className="mcp-res">
-              <div className="mcp-res-head">
-                <span className="model-name" title={r.uri}>
-                  {r.name}
-                </span>
-                <span className="model-meta" title={r.server}>
-                  {r.server}
-                  {r.mimeType ? ` · ${r.mimeType}` : ""}
-                </span>
-              </div>
-              {r.description && (
-                <div className="mcp-res-desc" title={r.description}>
-                  {r.description}
-                </div>
-              )}
+          {!sessionID && (
+            <div className="usage-hint">
+              Open a session to read MCP resources or call MCP app tools; both routes need a session
+              context.
             </div>
-          ))}
+          )}
+          {resources.length === 0 && <div className="drawer-empty">No resources reported.</div>}
+          {resources.map((r, i) => {
+            const key = `${r.server}\u0000${r.uri}`;
+            return (
+              <div key={`${r.uri}:${i}`} className="mcp-res">
+                <div className="mcp-res-head">
+                  <span className="model-name" title={r.uri}>
+                    {r.name}
+                    {r.uri.startsWith("ui://") ? " · app" : ""}
+                  </span>
+                  <span className="model-meta" title={r.server}>
+                    {r.server}
+                    {r.mimeType ? ` · ${r.mimeType}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={resourceBusy === key}
+                    title={
+                      sessionID
+                        ? "Read this resource into a preview tab"
+                        : "Open a session first to read this resource"
+                    }
+                    onClick={() => void readResource(r.server, r.uri, r.name)}
+                  >
+                    {resourceBusy === key ? "reading…" : "read"}
+                  </button>
+                </div>
+                {r.description && (
+                  <div className="mcp-res-desc" title={r.description}>
+                    {r.description}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {resourceError && <div className="shell-error">{resourceError}</div>}
+          {resourceNote && <div className="usage-hint">{resourceNote}</div>}
 
           <div className="menu-section">mcp resource templates</div>
           {templates.length === 0 && (
@@ -653,6 +776,69 @@ export function McpDrawer({ onClose, refreshTick = 0 }: Props) {
               )}
             </div>
           ))}
+
+          <div className="menu-section">mcp app call</div>
+          <div className="mcp-app-call">
+            <label>
+              Server
+              <select
+                className="search"
+                aria-label="MCP app server"
+                value={effectiveServer}
+                onChange={(e) => setAppServer(e.target.value)}
+              >
+                {servers.length === 0 && <option value="">No MCP servers</option>}
+                {servers.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tool name
+              <input
+                className="search"
+                aria-label="MCP app tool name"
+                placeholder="the MCP tool to call"
+                value={appTool}
+                onChange={(e) => setAppTool(e.target.value)}
+              />
+            </label>
+            <label>
+              Arguments (optional JSON object)
+              <textarea
+                className="search"
+                aria-label="MCP app arguments"
+                rows={2}
+                placeholder="{}"
+                value={appArgs}
+                onChange={(e) => setAppArgs(e.target.value)}
+              />
+            </label>
+            <div className="settings-actions">
+              <button
+                type="button"
+                className="chip primary"
+                disabled={appBusy || !effectiveServer || !appTool.trim()}
+                onClick={() => void callApp()}
+              >
+                {appBusy ? "calling…" : "call tool"}
+              </button>
+              {appOutput !== undefined && (
+                <button type="button" className="chip" onClick={() => setAppOutput(undefined)}>
+                  clear
+                </button>
+              )}
+            </div>
+            <div className="usage-hint">
+              Calls the <code>/api/experimental/mcp/&lt;server&gt;/app/call</code> route and shows
+              the structured answer. MCP app tools need OpenCode 2.5.0 or newer with{" "}
+              <code>experimental.mcp_apps</code>.
+            </div>
+            {appError && <div className="shell-error">{appError}</div>}
+            {appOutput !== undefined && <pre className="mcp-call-result">{appOutput}</pre>}
+          </div>
         </>
       )}
     </Drawer>

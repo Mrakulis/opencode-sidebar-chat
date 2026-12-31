@@ -95,11 +95,14 @@ export const VOICE_TEXT_LIMIT = 8_000;
 /** Queued items kept before the oldest is dropped. */
 export const VOICE_QUEUE_LIMIT = 200;
 
-export type VoiceProvider = "openai" | "xai";
+export type VoiceProvider = "openai" | "xai" | "google";
 export type VoiceTransportKind = "webrtc" | "websocket";
+export type VoiceEngineID = "openai-live" | "openai-realtime" | "xai-realtime" | "gemini-live";
 
 /** One model family the daemon can broker, and what it accepts. */
 export interface VoiceEngine {
+  /** Upstream broker engine id (`voice.models[].engine`). */
+  readonly id: VoiceEngineID;
   /** Bare family name; a versioned id is `<family>-<version>`. */
   readonly family: string;
   readonly provider: VoiceProvider;
@@ -107,21 +110,49 @@ export interface VoiceEngine {
 }
 
 /**
- * Upstream's `engines` table, in its own order (which is also the preference
- * order when several engines are available). `gpt-live` is WebRTC only and
- * `grok-voice` is WebSocket only, so the transport is not a free choice.
+ * Upstream's `engines` table (`packages/ai/src/experimental/realtime.ts`), in
+ * its own order (which is also the preference order when several engines are
+ * available). `gpt-live` is WebRTC only, `grok-voice` (xAI realtime) is
+ * WebSocket only, and Gemini Live is WebSocket only, so the transport is not a
+ * free choice. Custom realtime models choose one of these engines through
+ * `ModelInfo.realtime.protocol` and arrive from the daemon with `engine` set.
  */
 export const VOICE_ENGINES: readonly VoiceEngine[] = [
-  { family: "gpt-live", provider: "openai", transports: ["webrtc"] },
-  { family: "gpt-realtime", provider: "openai", transports: ["webrtc", "websocket"] },
-  { family: "grok-voice", provider: "xai", transports: ["websocket"] },
+  { id: "openai-live", family: "gpt-live", provider: "openai", transports: ["webrtc"] },
+  {
+    id: "openai-realtime",
+    family: "gpt-realtime",
+    provider: "openai",
+    transports: ["webrtc", "websocket"],
+  },
+  { id: "xai-realtime", family: "grok-voice", provider: "xai", transports: ["websocket"] },
+  { id: "gemini-live", family: "gemini-live", provider: "google", transports: ["websocket"] },
 ];
 
-/** Matches a bare family and its versions, the way upstream's `engine()` does. */
+function modelBareId(model: string): string {
+  const id = model.trim();
+  if (!id) return "";
+  const slash = id.lastIndexOf("/");
+  return slash >= 0 ? id.slice(slash + 1) : id;
+}
+
+function modelMatchesEngine(model: string, engine: VoiceEngine): boolean {
+  const id = model.trim();
+  const bare = modelBareId(id);
+  if (!bare) return false;
+  if (id === engine.id || id.startsWith(`${engine.id}-`)) return true;
+  if (bare === engine.id || bare.startsWith(`${engine.id}-`)) return true;
+  if (id === engine.family || id.startsWith(`${engine.family}-`)) return true;
+  if (bare === engine.family || bare.startsWith(`${engine.family}-`)) return true;
+  if (engine.id === "gemini-live" && /^gemini-[0-9][^/]*-live(?:-|$)/i.test(bare)) return true;
+  return false;
+}
+
+/** Matches a bare family, engine id, provider-prefixed id, and their versions. */
 export function voiceEngineFor(model: string): VoiceEngine | undefined {
   const id = model.trim();
   if (!id) return undefined;
-  return VOICE_ENGINES.find((engine) => id === engine.family || id.startsWith(`${engine.family}-`));
+  return VOICE_ENGINES.find((engine) => modelMatchesEngine(id, engine));
 }
 
 /** Every model in a catalog that the broker accepts, in engine preference order. */
@@ -131,7 +162,7 @@ export function voiceModelsIn(models: readonly string[]): string[] {
     for (const model of models) {
       const id = model.trim();
       if (!id) continue;
-      if (id === engine.family || id.startsWith(`${engine.family}-`)) chosen.push(id);
+      if (modelMatchesEngine(id, engine)) chosen.push(id);
     }
   }
   return chosen;
@@ -139,16 +170,24 @@ export function voiceModelsIn(models: readonly string[]): string[] {
 
 /** Why a provider cannot start a call, in the words a client should show. */
 export function voiceProviderKeyReason(provider: VoiceProvider): string {
-  return provider === "xai"
-    ? "Voice needs an xAI API key on the server (a stored key or XAI_API_KEY)."
-    : "Voice needs an OpenAI API key on the server (a stored key or OPENAI_API_KEY). ChatGPT sign-in cannot start voice sessions.";
+  if (provider === "xai") {
+    return "Voice needs an xAI API key on the server (a stored key or XAI_API_KEY).";
+  }
+  if (provider === "google") {
+    return "Voice needs a Google API key on the server (a stored key or GEMINI_API_KEY).";
+  }
+  return "Voice needs an OpenAI API key on the server (a stored key or OPENAI_API_KEY). ChatGPT sign-in cannot start voice sessions.";
 }
 
 /** One engine as a client sees it. */
 export interface VoiceModelRow {
   /** The value to send as `model` to the session route: the bare family name. */
   readonly model: string;
+  /** Friendly display name from the daemon's `voice.models` row, when it sent one. */
+  readonly name?: string;
   readonly provider: string;
+  /** Broker engine id (`openai-live`, `openai-realtime`, `xai-realtime`, `gemini-live`). */
+  readonly engine?: string;
   /** The transport to request, per engine: WebRTC only, WebSocket only, or both. */
   readonly transports: readonly VoiceTransportKind[];
   readonly available: boolean;
@@ -162,7 +201,11 @@ export interface VoiceModelRow {
 /** One engine exactly as the daemon reports it (`voice.models`, 2.1.3+). */
 export interface VoiceDaemonModel {
   readonly model: string;
+  /** Friendly display name (`VoiceModel.name`, 2.7.0). */
+  readonly name?: string;
   readonly provider: string;
+  /** Broker engine id (`VoiceModel.engine`, 2.7.0). */
+  readonly engine?: string;
   readonly transports: readonly VoiceTransportKind[];
   readonly available: boolean;
   readonly integration?: string;
@@ -202,7 +245,13 @@ export function parseVoiceDaemonModels(value: unknown): VoiceDaemonModel[] {
     if (transports.length === 0) continue;
     out.push({
       model,
+      ...(typeof record.name === "string" && record.name.trim()
+        ? { name: record.name.trim() }
+        : {}),
       provider,
+      ...(typeof record.engine === "string" && record.engine.trim()
+        ? { engine: record.engine.trim() }
+        : {}),
       transports,
       available: record.available === true,
       ...(typeof record.integration === "string" ? { integration: record.integration } : {}),
@@ -242,7 +291,7 @@ export function voiceProviderGenericReason(provider: string): string {
 
 /** The sentence to show for a provider that cannot start a call. */
 function voiceProviderReason(provider: string): string {
-  return provider === "openai" || provider === "xai"
+  return provider === "openai" || provider === "xai" || provider === "google"
     ? voiceProviderKeyReason(provider)
     : voiceProviderGenericReason(provider);
 }
@@ -277,7 +326,9 @@ export function describeVoiceModels(input: {
   if (input.daemon && input.daemon.models.length > 0) {
     const models = input.daemon.models.map((row): VoiceModelRow => ({
       model: row.model,
+      ...(row.name ? { name: row.name } : {}),
       provider: row.provider,
+      ...(row.engine ? { engine: row.engine } : {}),
       transports: row.transports,
       available: row.available,
       ...(row.available ? {} : { reason: voiceProviderReason(row.provider) }),
@@ -310,16 +361,97 @@ export function describeVoiceModels(input: {
  * environment variable) and refuses anything else, so a ChatGPT sign-in cannot
  * start a voice session and saying otherwise would send the user to a dead end.
  */
+export type VoiceSessionPlan =
+  | {
+      kind: "ok";
+      model: string;
+      /** Broker engine id, when the daemon supplied one (2.7+). */
+      engine?: VoiceEngineID;
+      /** Transport the browser page should open for this engine. */
+      transport?: VoiceTransportKind;
+    }
+  | { kind: "unavailable"; reason: string };
+
+function engineIdOf(row: VoiceDaemonModel): VoiceEngineID | undefined {
+  if (row.engine && VOICE_ENGINES.some((engine) => engine.id === row.engine)) {
+    return row.engine as VoiceEngineID;
+  }
+  const matched = voiceEngineFor(row.model);
+  if (matched) return matched.id;
+  if (row.provider === "google") return "gemini-live";
+  if (row.provider === "xai") return "xai-realtime";
+  if (row.transports.includes("webrtc")) return "openai-live";
+  if (row.transports.includes("websocket")) return "xai-realtime";
+  return undefined;
+}
+
+/** The transport this build's browser page can drive for one engine. */
+export function voicePageTransport(
+  engine: VoiceEngineID,
+  transports: readonly VoiceTransportKind[],
+): VoiceTransportKind | undefined {
+  const has = (kind: VoiceTransportKind): boolean => transports.includes(kind);
+  if (engine === "openai-live") return has("webrtc") ? "webrtc" : undefined;
+  if (engine === "openai-realtime") {
+    if (has("webrtc")) return "webrtc";
+    return has("websocket") ? "websocket" : undefined;
+  }
+  if (engine === "xai-realtime" || engine === "gemini-live") {
+    return has("websocket") ? "websocket" : undefined;
+  }
+  return undefined;
+}
+
 export function planVoiceSession(input: {
   enabled: boolean;
   preferred?: string;
   models: readonly string[];
   credentialedProviders: readonly string[];
-}): { kind: "ok"; model: string } | { kind: "unavailable"; reason: string } {
+  /**
+   * The daemon's own `voice.models` answer (2.1.3+). When present, availability
+   * and the engine/transport choice come from the daemon, which is what lets
+   * Console-hosted GPT-Live and custom realtime providers start too. The
+   * local table remains the fallback for older daemons.
+   */
+  daemon?: VoiceModelsAnswer;
+}): VoiceSessionPlan {
   if (!input.enabled) {
     return {
       kind: "unavailable",
       reason: "Voice is turned off. Turn on Voice sessions in settings to use it.",
+    };
+  }
+  const wanted = input.preferred?.trim();
+  if (input.daemon && input.daemon.models.length > 0) {
+    const playable = input.daemon.models.flatMap((row) => {
+      if (!row.available) return [];
+      const engine = engineIdOf(row);
+      if (!engine) return [];
+      const transport = voicePageTransport(engine, row.transports);
+      if (!transport) return [];
+      return [{ row, engine, transport }];
+    });
+    if (playable.length === 0) {
+      return {
+        kind: "unavailable",
+        reason:
+          "No voice model on the server is ready to start. Add a provider key (or connect OpenCode Console), then try again.",
+      };
+    }
+    const wantedEngine = wanted ? voiceEngineFor(wanted) : undefined;
+    const preferred = wanted
+      ? (playable.find((item) => item.row.model === wanted) ??
+        (wantedEngine ? playable.find((item) => item.engine === wantedEngine.id) : undefined))
+      : undefined;
+    const daemonDefault = input.daemon.default
+      ? playable.find((item) => item.row.model === input.daemon?.default)
+      : undefined;
+    const chosen = preferred ?? daemonDefault ?? playable[0]!;
+    return {
+      kind: "ok",
+      model: chosen.row.model,
+      engine: chosen.engine,
+      transport: chosen.transport,
     };
   }
   const available = voiceModelsIn(input.models);
@@ -328,16 +460,15 @@ export function planVoiceSession(input: {
     return {
       kind: "unavailable",
       reason:
-        "No voice-capable model was found in the model catalog. Voice needs gpt-live, gpt-realtime or grok-voice from a configured provider.",
+        "No voice-capable model was found in the model catalog. Voice needs gpt-live, gpt-realtime, grok-voice or gemini-live from a configured provider.",
     };
   }
-  const wanted = input.preferred?.trim();
   const preferredEngine = wanted ? voiceEngineFor(wanted) : undefined;
   const preferred = wanted
     ? available.includes(wanted)
       ? wanted
       : preferredEngine
-        ? available.find((m) => voiceEngineFor(m)?.family === preferredEngine.family)
+        ? available.find((m) => voiceEngineFor(m)?.id === preferredEngine.id)
         : undefined
     : undefined;
   const model = preferred ?? fallback;
@@ -488,10 +619,17 @@ export function parseVoiceSessionRequest(
 }
 
 /** The URL the extension opens: the page, its token, and the chosen model. */
-export function voicePageUrl(base: string, token: string, model: string): string {
+export function voicePageUrl(
+  base: string,
+  token: string,
+  model: string,
+  options?: { engine?: string; transport?: string },
+): string {
   const url = new URL(`${base.replace(/\/+$/, "")}${VOICE_PAGE_PATH}`);
   url.searchParams.set("t", token);
   if (model) url.searchParams.set("model", model);
+  if (options?.engine) url.searchParams.set("engine", options.engine);
+  if (options?.transport) url.searchParams.set("transport", options.transport);
   return url.toString();
 }
 

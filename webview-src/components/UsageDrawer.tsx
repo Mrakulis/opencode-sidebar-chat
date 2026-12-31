@@ -5,6 +5,7 @@ import { SkeletonRows } from "./Loading";
 import { rpc, type SessionStats, type SessionSummary } from "../lib/rpc";
 import type { GoUsageState, GoUsageWindowID } from "../../src/protocol";
 import type { ContextUsage } from "../../src/contextUsage";
+import { formatLatency, formatThroughput, modelTimings } from "../lib/modelTimings";
 import {
   type Range,
   type UsagePeriod,
@@ -192,6 +193,8 @@ function statsForSession(s: SessionSummary): SessionStats {
 
 interface Props {
   onClose(): void;
+  /** Active session messages, for the transcript-derived model timing rows. */
+  messages?: readonly unknown[];
   workspaceDir?: string;
   activeId?: string;
 }
@@ -228,7 +231,7 @@ function loadInitialCustom(): Range | undefined {
   return undefined;
 }
 
-export function UsageDrawer({ onClose, workspaceDir, activeId }: Props) {
+export function UsageDrawer({ onClose, workspaceDir, activeId, messages }: Props) {
   const [scope, setScope] = useState<UsageScope>("total");
   const [period, setPeriod] = useState<UsagePeriod>(() => loadInitialPeriod());
   const [customRange, setCustomRange] = useState<Range | undefined>(() => loadInitialCustom());
@@ -685,6 +688,7 @@ export function UsageDrawer({ onClose, workspaceDir, activeId }: Props) {
             <span>{formatTokens(tokenTotal)}</span>
           </div>
           {scope === "session" && activeId && <SessionContextSection sessionID={activeId} />}
+          {scope === "session" && activeId && <ModelTimingSection messages={messages ?? []} />}
           {stats.tools.mode !== "none" ? (
             <>
               <div className="usage-section">tool calls</div>
@@ -1158,6 +1162,38 @@ function SessionContextSection({ sessionID }: { sessionID: string }) {
       {usage.promptSource === "estimated" && (
         <div className="usage-hint">Token counts are estimated from characters.</div>
       )}
+    </>
+  );
+}
+
+/**
+ * Transcript-derived per-model timings for the active session. This is an
+ * approximation from assistant message timestamps (no provider telemetry
+ * route exists), so it is labelled as such and stays in session scope only.
+ */
+function ModelTimingSection({ messages }: { messages: readonly unknown[] }) {
+  const rows = useMemo(() => modelTimings(messages), [messages]);
+  return (
+    <>
+      <div className="usage-section">model timings (approx.)</div>
+      <div className="usage-hint">
+        Derived from this session&apos;s message timestamps, not provider telemetry.
+      </div>
+      {rows.length === 0 && <div className="usage-hint">No completed timed steps yet.</div>}
+      {rows.map((row) => (
+        <div className="usage-row" key={row.model}>
+          <span className="usage-model" title={row.model}>
+            {row.model}
+          </span>
+          <span>
+            {row.steps} step{row.steps === 1 ? "" : "s"} · avg {formatLatency(row.avgStepMs)} ·{" "}
+            {row.avgFirstTokenMs !== undefined
+              ? `${formatLatency(row.avgFirstTokenMs)} first token`
+              : "no first-token time"}{" "}
+            · {formatThroughput(row.outputTokensPerSec)}
+          </span>
+        </div>
+      ))}
     </>
   );
 }

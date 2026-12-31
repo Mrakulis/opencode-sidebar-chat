@@ -555,6 +555,8 @@ export type RpcMethod =
   // side threads (OpenCode 2.7.0, `side_threads` flag): persistent follow-ups
   | "side.list"
   | "side.metadata"
+  // goal plugin state (2.7 `opencode.goal/get`)
+  | "goal.get"
   // pickers
   | "models.list"
   | "models.default"
@@ -684,9 +686,12 @@ export type RpcMethod =
   | "mcp.connect"
   | "mcp.disconnect"
   | "mcp.resources"
+  | "mcp.resource.read"
+  | "mcp.app.call"
   | "mcp.codemode"
   // misc
   | "files.find"
+  | "files.pickFolder"
   | "references.list"
   | "service.restart"
   /**

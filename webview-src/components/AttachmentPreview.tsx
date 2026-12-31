@@ -173,7 +173,7 @@ export function AttachmentChip({
   const badgeBody = (
     <>
       <span className="att-badge" aria-hidden>
-        {extensionLabel(name)}
+        {file.mime === "inode/directory" ? "DIR" : extensionLabel(name)}
       </span>
       <span className="att-name">{truncate(name, size === "md" ? 22 : 26)}</span>
     </>
