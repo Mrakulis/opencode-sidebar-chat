@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-31
+
 ### Fixed
 
 - **Companion security and file safety.** The public tunnel now refuses to attach without a companion password, and deleting a filesystem root through `..` or equivalent paths is rejected on every platform. Oversized uploads answer a proper "too large" error instead of resetting the connection, aborted uploads no longer leak upstream requests, and stalled terminal streams end instead of buffering indefinitely.
