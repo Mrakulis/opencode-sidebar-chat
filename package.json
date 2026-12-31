@@ -649,10 +649,11 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node --env-file=tsx.env --import tsx --test test/**/*.test.ts",
-    "audit": "node scripts/audit-consistency.mjs && node scripts/check-themes.mjs && node scripts/changelog-audit.mjs",
+    "audit": "node scripts/audit-consistency.mjs && node scripts/check-themes.mjs && node scripts/changelog-audit.mjs && node scripts/gen-third-party-notices.mjs --check",
+    "notices": "node scripts/gen-third-party-notices.mjs",
     "release": "node scripts/release.mjs",
     "format": "prettier --write .",
-    "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/prune-vsix.mjs"
+    "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node scripts/gen-third-party-notices.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/prune-vsix.mjs"
   },
   "dependencies": {
     "@opencode/client": "2.1.4",

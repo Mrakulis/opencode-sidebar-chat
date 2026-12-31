@@ -44,8 +44,9 @@ This file covers architecture, build, packaging, pruning, and verification. User
 1. Ensures `vsix/` exists.
 2. Runs `npm run build`.
 3. Runs `node scripts/prune-systray.mjs`.
-4. Packages with `npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-<version>.vsix`.
-5. Runs `node scripts/prune-vsix.mjs`.
+4. Runs `node scripts/gen-third-party-notices.mjs`, regenerating `THIRD-PARTY-NOTICES`.
+5. Packages with `npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-<version>.vsix`.
+6. Runs `node scripts/prune-vsix.mjs`.
 
 ### `scripts/prune-systray.mjs`
 
@@ -75,7 +76,7 @@ Run the relevant gate before committing:
 
 ## Development scripts
 
-`scripts/` is excluded from the VSIX. Most `*-probe.mjs` files are live checks against an OpenCode daemon or the companion server and are not part of unit tests. Packaging helpers include `prune-systray.mjs`, `prune-vsix.mjs`, and `generate-tray-icons.ps1`. The visual harness under `scripts/visual/` renders webview components for review and writes ignored screenshots and build outputs.
+`scripts/` is excluded from the VSIX. Most `*-probe.mjs` files are live checks against an OpenCode daemon or the companion server and are not part of unit tests. Packaging helpers include `gen-third-party-notices.mjs`, `prune-systray.mjs`, `prune-vsix.mjs`, and `generate-tray-icons.ps1`. `gen-third-party-notices.mjs` resolves the shipped package closure from `node_modules` (bundled dependencies plus the verbatim `systray` closure) and writes the full license text of each package to `THIRD-PARTY-NOTICES`; `npm run audit` runs it with `--check` so the file cannot go stale. The visual harness under `scripts/visual/` renders webview components for review and writes ignored screenshots and build outputs.
 
 ## Compatibility rules
 
