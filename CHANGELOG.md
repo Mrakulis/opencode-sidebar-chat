@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-31
+
 ### Added
 
 - **Side threads open in their own editor tab.** Type `/side <question>` to fork a persistent side conversation from the current chat's context. The new thread opens as its own tab, leaving the main chat untouched and usable; a bar in the tab links back to the main session, and Side threads in the session menu lists every thread and opens each one in its tab.
