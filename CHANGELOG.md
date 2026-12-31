@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.27.1] - 2026-12-31
+
 ### Removed
 
 - **The Environment secrets panel and the spoken-reply-in-a-live-call behaviour are gone.** OpenCode removed the daemon routes both depended on, so the menu entry, the panel and the silent attempt to read a reply into a live voice call were removed instead of failing quietly. Reading replies aloud, dictation and voice calls still work as before.
