@@ -6,12 +6,11 @@ import * as vscode from "vscode";
 import { flatpakHost, isFlatpak, isPosix } from "./flatpak";
 import { pathProbeCommand, wellKnownCliLocations } from "./locations";
 import {
+  CLI_INSTALL_GUIDE_URL,
   CLI_PACKAGE,
   cliInstallProgress,
   decideCliPresence,
   installCommandsFor,
-  isNetworkFailure,
-  noInstallMethodMessage,
   npmInstallCommand,
   stripAnsi,
   type CliInstallOption,
@@ -29,7 +28,6 @@ import {
   installArtifactCli,
   isCurlOwned,
   isUnderNpmGlobal,
-  type ArtifactInstallResult,
 } from "./opencodeDownload";
 import { Log } from "./log";
 
@@ -381,51 +379,6 @@ export async function artifactInstallAvailable(
 }
 
 /**
- * Install the standalone build the update service publishes.
- *
- * Returns undefined when this machine cannot do it (no curl or tar), so callers
- * can tell "not applicable" from "tried and failed"; a failed attempt comes back
- * as an outcome whose detail is worth showing.
- */
-async function tryArtifactInstall(
-  log: Log,
-  tried: string[],
-  onAttempt?: (command: string, index: number, total: number) => void,
-): Promise<CliInstallOutcome | undefined> {
-  if (!(await artifactInstallAvailable().catch(() => false))) return undefined;
-  const command = "download the standalone build from opencode.ai (curl + tar)";
-  const index = tried.length;
-  tried.push(command);
-  onAttempt?.(command, index, index + 1);
-  log.info(`installing the OpenCode CLI from the update service: ${command}`);
-  const result: ArtifactInstallResult = await installArtifactCli().catch((error: unknown) => ({
-    ok: false,
-    detail: error instanceof Error ? error.message : String(error),
-  }));
-  const after = await resolveCli(log).catch(() => undefined);
-  if (result.ok && after && decideCliPresence(after.version).kind === "ok") {
-    log.info(`OpenCode CLI installed from the update service (${after.version ?? "?"})`);
-    return {
-      ok: true,
-      command,
-      detail: result.detail,
-      needsTerminal: false,
-      tried,
-      version: after.version,
-    };
-  }
-  log.warn(`the update-service download did not produce a usable CLI: ${result.detail}`);
-  return {
-    ok: false,
-    command,
-    detail: result.detail,
-    needsTerminal: false,
-    tried,
-    version: after?.version,
-  };
-}
-
-/**
  * Repair a CLI the official installer owns, using the same release from the
  * update service instead of the npm registry.
  *
@@ -554,18 +507,24 @@ export async function repairCliForUpdate(
 
 /**
  * Which install methods exist on this machine, so a fresh install never tries
- * a package manager that is not there. Windows only ever has the Node
- * managers; the docs list no supported Windows package manager.
+ * a package manager that is not there.
+ *
+ * Windows offers the Node managers plus WinGet (the method the OpenCode site
+ * recommends there; the CLI's own updater knows how to upgrade a WinGet
+ * install). POSIX offers brew and the official install script, but the script
+ * is `curl | bash`, so curl only counts when bash is present too. Nothing is
+ * installed to fill a gap: a machine with no method is pointed at the website.
  */
 export async function availableInstallManagers(
   platform: NodeJS.Platform = process.platform,
 ): Promise<InstallManager[]> {
   const names: InstallManager[] =
     platform === "win32"
-      ? ["npm", "bun", "pnpm", "yarn"]
-      : ["npm", "bun", "pnpm", "yarn", "brew", "curl"];
+      ? ["npm", "bun", "pnpm", "yarn", "vp", "winget"]
+      : ["npm", "bun", "pnpm", "yarn", "vp", "brew", "curl"];
   const found: InstallManager[] = [];
   for (const name of names) {
+    if (name === "curl" && (await whereAll("bash")).length === 0) continue;
     const hits = await whereAll(name);
     if (hits.length > 0) found.push(name);
   }
@@ -707,6 +666,10 @@ export interface CliInstallOutcome {
  * but fails falls through to the next; a permission failure stops the chain,
  * because no other manager fixes a root-owned prefix and the interactive
  * terminal is the one path that can answer a sudo prompt.
+ *
+ * Only what is already on the machine is tried. A machine with no supported
+ * method gets no install attempt and no suggestion to install a prerequisite:
+ * the UI points its Install button at the OpenCode website instead.
  */
 export async function installCliHidden(
   log: Log,
@@ -714,9 +677,17 @@ export async function installCliHidden(
 ): Promise<CliInstallOutcome> {
   const managers = await availableInstallManagers();
   const options = installCommandsFor(process.platform, managers);
+  if (options.length === 0) {
+    log.warn("OpenCode CLI install: no supported install method on this machine");
+    return {
+      ok: false,
+      detail: "no supported install method was found on this machine",
+      needsTerminal: false,
+      tried: [],
+    };
+  }
   const tried: string[] = [];
   let lastDetail = "no install method succeeded";
-  let sawNetworkFailure = false;
   for (let i = 0; i < options.length; i++) {
     const option = options[i]!;
     onAttempt?.(option, i, options.length);
@@ -747,30 +718,12 @@ export async function installCliHidden(
         version: after?.version,
       };
     }
-    if (isNetworkFailure(run.detail)) sawNetworkFailure = true;
     log.warn(`OpenCode CLI install via ${option.label} did not land: ${run.detail}`);
-  }
-  // Nothing to run at all (a fresh Windows install has no Node, and the
-  // official script is bash-only), or every manager that exists failed on the
-  // wire: the standalone build needs only curl and tar, which the OS ships.
-  let attempted = options[options.length - 1]?.command;
-  if (options.length === 0 || sawNetworkFailure) {
-    const artifact = await tryArtifactInstall(log, tried, (command, index, total) =>
-      onAttempt?.({ manager: "curl", label: "the standalone build", command }, index, total),
-    );
-    if (artifact?.ok) return artifact;
-    if (artifact) {
-      lastDetail = artifact.detail;
-      attempted = artifact.command ?? attempted;
-    }
   }
   return {
     ok: false,
-    command: attempted,
-    detail:
-      options.length === 0 && lastDetail === "no install method succeeded"
-        ? noInstallMethodMessage()
-        : lastDetail,
+    command: options[options.length - 1]?.command,
+    detail: lastDetail,
     needsTerminal: false,
     tried,
   };
@@ -867,36 +820,28 @@ async function watchForCliInstall(
  * The install runs in the integrated terminal (not a hidden child) because it
  * must stay interactive: the user can watch progress, answer a sudo prompt and
  * retry, none of which a hidden child can do. The method comes from the same
- * plan the hidden chain uses (npm -> bun -> pnpm -> yarn -> brew -> install
- * script), so a machine with no npm still gets a command that can work: on a
- * fresh Raspberry Pi OS that is the official install script, which needs only
- * curl and tar. A terminal gives no completion signal, so the watcher above
- * detects the result by re-resolving the CLI.
+ * plan the hidden chain uses (npm -> bun -> pnpm -> yarn -> WinGet on Windows;
+ * brew -> install script on POSIX). A machine with none of them is not sent
+ * through a terminal at all: the OpenCode website is opened instead. A terminal
+ * gives no completion signal, so the watcher above detects the result by
+ * re-resolving the CLI.
  */
 export async function installCli(log: Log, options: InstallCliOptions = {}): Promise<void> {
   const managers = await availableInstallManagers().catch(() => []);
   const planned = installCommandsFor(process.platform, managers);
-  // With no package manager at all there is no terminal command worth running
-  // on Windows (the official script is bash-only, and npm does not exist). The
-  // standalone build from the update service needs only curl and tar, so it is
-  // downloaded here instead of asking the user to install Node first.
-  const download = planned.length === 0 && (await artifactInstallAvailable().catch(() => false));
-  if (planned.length === 0 && !download) {
-    log.warn("CLI install: nothing on this machine can install it");
-    void vscode.window.showErrorMessage(`OpenCode CLI install failed: ${noInstallMethodMessage()}`);
+  if (planned.length === 0) {
+    // Nothing installed here can install the CLI. Never install a prerequisite
+    // (Node, bash) to make it work: send the user to the OpenCode website.
+    log.warn("CLI install: no supported install method on this machine; opening the website");
+    void vscode.env.openExternal(vscode.Uri.parse(CLI_INSTALL_GUIDE_URL));
     return;
   }
-  const method: CliInstallOption = planned[0] ?? {
-    manager: "curl",
-    label: "the standalone build",
-    command: "download from opencode.ai",
-  };
+  const method: CliInstallOption = planned[0]!;
   const command = method.command;
-  const how = download
-    ? "from the standalone build on opencode.ai"
-    : method.manager === "curl"
+  const how =
+    method.manager === "curl"
       ? "with the official install script"
-      : `globally via ${method.label} (${CLI_PACKAGE}@latest)`;
+      : `via ${method.label} (${CLI_PACKAGE}@latest)`;
   const choice = await vscode.window.showInformationMessage(
     `Install the OpenCode CLI ${how}?`,
     "Install",
@@ -918,21 +863,6 @@ export async function installCli(log: Log, options: InstallCliOptions = {}): Pro
       return;
     }
     stopped = prep.stopped === true;
-  }
-  if (download) {
-    void vscode.window.showInformationMessage(
-      "Downloading the OpenCode CLI from opencode.ai. The extension brings the service up on its own when it finishes.",
-    );
-    const artifact = await tryArtifactInstall(log, []);
-    if (!artifact?.ok) {
-      const why = artifact?.detail ?? "the download could not start";
-      log.warn(`OpenCode CLI standalone download failed: ${why}`);
-      if (stopped && options.onGiveUp) await options.onGiveUp().catch(() => undefined);
-      void vscode.window.showErrorMessage(`OpenCode CLI install failed: ${why}`);
-      return;
-    }
-    void watchForCliInstall(log, before, stopped, options.onReady, options.onGiveUp);
-    return;
   }
   runInTerminal(log, command);
   void vscode.window.showInformationMessage(

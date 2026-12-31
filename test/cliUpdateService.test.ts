@@ -86,6 +86,7 @@ function makeService(
   let resolveCalls = 0;
   let fetches = 0;
   let chainCalls = 0;
+  let guideOpens = 0;
   const versions = over.versions ? [...over.versions] : [];
   const memento = new FakeMemento(over.state);
   const service = new CliUpdateService({
@@ -144,6 +145,9 @@ function makeService(
       );
     },
     installCli: over.hasTerminalInstall ? () => undefined : undefined,
+    openInstallGuide: () => {
+      guideOpens++;
+    },
     repairCli: async () => {
       repairs.push("repair");
       return over.repair ?? undefined;
@@ -162,6 +166,7 @@ function makeService(
     resolveCalls: () => resolveCalls,
     fetches: () => fetches,
     chainCalls: () => chainCalls,
+    guideOpens: () => guideOpens,
   };
 }
 
@@ -881,6 +886,21 @@ describe("CliUpdateService.install", () => {
     assert.equal(state.problem, "no-cli");
     assert.deepEqual(state.installCommands, ["npm install -g @opencode/cli@latest"]);
     assert.equal(state.installing, false);
+  });
+
+  it("opens the website instead of installing when no method exists", async () => {
+    const { service, chainCalls, guideOpens, toasts } = makeService({
+      version: null,
+      installPlan: [],
+    });
+    const state = await service.install();
+    assert.equal(chainCalls(), 0);
+    assert.equal(guideOpens(), 1);
+    assert.deepEqual(state.installCommands, []);
+    assert.equal(state.installing, false);
+    assert.equal(state.problem, "no-cli");
+    assert.match(state.result ?? "", /OpenCode website/);
+    assert.match(toasts[0] ?? "", /OpenCode website/);
   });
 
   it("refuses when cliPath pins the CLI elsewhere", async () => {

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { installCli, readUpdatePolicy, repairCliForUpdate, resolveCli } from "./cli";
+import { CLI_INSTALL_GUIDE_URL } from "./cliUpdate";
 import { CliUpdateService } from "./cliUpdateService";
 import { PtyBridge, type PtySocket } from "./ptyBridge";
 import type { CliUpdateState } from "./protocol";
@@ -114,6 +115,9 @@ export function activate(context: vscode.ExtensionContext): void {
     configuredCliPath: () =>
       vscode.workspace.getConfiguration("opencode2").get<string>("cliPath", ""),
     installCli: () => void vscode.commands.executeCommand("opencode2.installCli"),
+    openInstallGuide: () => {
+      void vscode.env.openExternal(vscode.Uri.parse(CLI_INSTALL_GUIDE_URL));
+    },
     // The CLI's own installer downloads from registry.npmjs.org, and its Bun
     // fetch can fail to reach the release channel at all. Repair by ownership:
     // the installer's binary from opencode.ai, an npm-owned one through npm.

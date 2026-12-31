@@ -14,6 +14,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - **Models, worktrees, summaries and artifacts.** New sessions created from the Worktrees drawer go through the same validated model selection as the main button, model pickers no longer carry provider credentials, JS-only artifacts preview as "no HTML" instead of source, saved MCP edits preserve auth and header settings, environment variable saves ask before replacing the set, secret removal asks for confirmation, and sessions search matches folder paths case-insensitively.
 - **Companion host, tray and updates.** The tray's Copy phone URL works after a late network address appears, the companion log rotates instead of growing without limit, npm-owned CLI repair works on standard POSIX and Windows layouts, an explicit config directory replaces the default update policy, and replacing the CLI no longer risks losing the working binary.
 
+### Changed
+
+- **Installing the CLI only uses installers you already have.** When npm, bun, pnpm, yarn, Vite+, Homebrew or curl with bash is present, the Install button uses it, and WinGet now works on Windows. If none of them is present, the button opens the OpenCode website instead of failing, and the extension never tries to install a prerequisite such as Node.js or bash.
+
 ## [1.26.0] - 2026-12-18
 
 ### Added

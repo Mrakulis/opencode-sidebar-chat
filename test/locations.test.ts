@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathProbeCommand, wellKnownCliLocations } from "../src/locations";
@@ -44,16 +45,48 @@ describe("wellKnownCliLocations", () => {
     // download, lands in %USERPROFILE%\.opencode\bin rather than %APPDATA%\npm.
     const profile = "C:\\Users\\test";
     const out = wellKnownCliLocations("opencode", "win32", { USERPROFILE: profile });
-    assert.ok(
-      out.includes(path.join(profile, ".opencode", "bin", "opencode.exe")),
-      out.join(", "),
-    );
+    assert.ok(out.includes(path.join(profile, ".opencode", "bin", "opencode.exe")), out.join(", "));
   });
 
   it("still probes the installer directory when APPDATA is unset", () => {
     const profile = "C:\\Users\\test";
     const out = wellKnownCliLocations("opencode", "win32", { USERPROFILE: profile });
-    assert.ok(out.some((p) => p.includes(".opencode")), out.join(", "));
+    assert.ok(
+      out.some((p) => p.includes(".opencode")),
+      out.join(", "),
+    );
+  });
+
+  it("finds a WinGet-installed opencode without relying on PATH", () => {
+    // Measured 2026-12-31: WinGet extracts the portable package to this folder
+    // and edits the USER PATH, which a running VS Code never picks up.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-winget-"));
+    try {
+      const local = path.join(root, "AppData", "Local");
+      const pkg = path.join(
+        local,
+        "Microsoft",
+        "WinGet",
+        "Packages",
+        "Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+      );
+      fs.mkdirSync(pkg, { recursive: true });
+      fs.writeFileSync(path.join(pkg, "opencode.exe"), "");
+      const out = wellKnownCliLocations("opencode", "win32", {
+        USERPROFILE: "C:\\Users\\test",
+        LOCALAPPDATA: local,
+      });
+      assert.ok(out.includes(path.join(pkg, "opencode.exe")), out.join(", "));
+      assert.equal(
+        wellKnownCliLocations("opencode2", "win32", {
+          USERPROFILE: "C:\\Users\\test",
+          LOCALAPPDATA: local,
+        }).some((p) => p.includes("Anomaly.OpenCode_")),
+        false,
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("covers user-prefix and system dirs on Linux", () => {

@@ -9,6 +9,9 @@ import {
 import type { CliUpdateState } from "../../src/protocol";
 import { rpc } from "./rpc";
 
+/** Mirrors CLI_INSTALL_GUIDE_URL in src/cliUpdate.ts (kept local: that module is host-only). */
+const CLI_INSTALL_GUIDE_URL = "https://opencode.ai/docs/";
+
 export interface CliUpdateActions {
   cliUpdate: CliUpdateState | undefined;
   /** Set by the event router when the host pushes fresh state. */
@@ -17,6 +20,8 @@ export interface CliUpdateActions {
   applyCliUpdate(): Promise<void>;
   /** Fresh install (the sidebar's Install button); the host pushes progress. */
   installCli(): Promise<void>;
+  /** Opens the OpenCode install page when nothing on this machine can install. */
+  openInstallGuide(): Promise<void>;
 }
 
 /**
@@ -75,10 +80,21 @@ export function useCliUpdate(
     }
   }, []);
 
+  const openInstallGuide = useCallback(async (): Promise<void> => {
+    try {
+      await rpc.call("url.open", { url: CLI_INSTALL_GUIDE_URL });
+    } catch (e) {
+      notifyRef.current(
+        `Couldn't open the OpenCode website: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }, []);
+
   return {
     cliUpdate,
     setCliUpdate,
     applyCliUpdate,
     installCli,
+    openInstallGuide,
   };
 }

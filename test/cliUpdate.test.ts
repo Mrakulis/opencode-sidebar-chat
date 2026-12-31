@@ -14,7 +14,6 @@ import {
   isNetworkFailure,
   MIN_CLI_VERSION,
   networkFailureMessage,
-  noInstallMethodMessage,
   npmInstallCommand,
   parseVersion,
   shouldCheckCliUpdate,
@@ -139,17 +138,37 @@ describe("installCommandsFor", () => {
       ],
     );
   });
-  it("never offers brew or curl on Windows", () => {
-    const plan = installCommandsFor("win32", ["npm", "bun", "pnpm", "yarn", "brew", "curl"]);
+  it("never offers brew or curl on Windows, and adds WinGet when present", () => {
+    const plan = installCommandsFor("win32", [
+      "npm",
+      "bun",
+      "pnpm",
+      "yarn",
+      "winget",
+      "brew",
+      "curl",
+    ]);
     assert.deepEqual(
       plan.map((o) => o.manager),
-      ["npm", "bun", "pnpm", "yarn"],
+      ["npm", "bun", "pnpm", "yarn", "winget"],
     );
-    // Docs list no supported Windows package manager; the install script is POSIX-only.
+    // The install script is a POSIX bash script; WinGet is the Windows method.
     assert.equal(
       plan.some((o) => o.command.includes("curl")),
       false,
     );
+    assert.match(
+      plan.find((o) => o.manager === "winget")?.command ?? "",
+      /winget install --id Anomaly\.OpenCode --exact/,
+    );
+  });
+  it("offers Vite+ wherever it is installed, on either platform", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const plan = installCommandsFor(platform, ["vp"]);
+      assert.deepEqual(plan, [
+        { manager: "vp", label: "Vite+", command: "vp install -g @opencode/cli" },
+      ]);
+    }
   });
   it("skips managers that are not on PATH", () => {
     const plan = installCommandsFor("linux", ["npm"]);
@@ -170,7 +189,10 @@ describe("failure classification", () => {
       ),
       true,
     );
-    assert.equal(isNetworkFailure("curl: (28) Operation timed out after 300001 milliseconds"), true);
+    assert.equal(
+      isNetworkFailure("curl: (28) Operation timed out after 300001 milliseconds"),
+      true,
+    );
     assert.equal(isNetworkFailure("npm ERR! code ECONNRESET"), true);
     assert.equal(isNetworkFailure("getaddrinfo ENOTFOUND registry.npmjs.org"), true);
   });
@@ -193,21 +215,6 @@ describe("failure classification", () => {
     // Both the channel lookup and the npm registry can be the failing host, so
     // the message must not claim which one.
     assert.ok(!message.includes("registry.npmjs.org"), message);
-  });
-});
-
-describe("noInstallMethodMessage", () => {
-  it("never sends a Windows user to curl or brew, which cannot install it there", () => {
-    const message = noInstallMethodMessage("win32");
-    assert.match(message, /Node\.js/);
-    assert.match(message, /standalone build/);
-    assert.ok(!message.includes("brew"), message);
-  });
-
-  it("keeps the POSIX list of what was actually probed", () => {
-    const message = noInstallMethodMessage("linux");
-    assert.match(message, /npm, bun, pnpm, yarn, brew and curl/);
-    assert.match(message, /Install curl or Node\.js/);
   });
 });
 

@@ -30,6 +30,8 @@ interface ConnectionGateProps {
   onOpenSettings(): void;
   onStartCli(): void;
   onInstallCli(): void;
+  /** Opens the OpenCode website when no install method exists on this machine. */
+  onOpenInstallGuide(): void;
   onRestart(): void;
 }
 
@@ -41,9 +43,11 @@ export function ConnectionGate({
   onOpenSettings,
   onStartCli,
   onInstallCli,
+  onOpenInstallGuide,
   onRestart,
 }: ConnectionGateProps) {
   const needsCli = cliInstall?.missing === true || cliInstall?.unsupported === true;
+  const canInstall = (cliInstall?.commands?.length ?? 0) > 0;
   return (
     <div className="empty">
       {conn === "connecting" ? (
@@ -60,7 +64,9 @@ export function ConnectionGate({
           <h2>{cliInstall?.missing ? "OpenCode CLI not installed" : "OpenCode CLI unsupported"}</h2>
           <p>
             {cliInstall?.missing
-              ? "The OpenCode 2 CLI was not found on this machine. Install it to start the background service."
+              ? canInstall
+                ? "The OpenCode 2 CLI was not found on this machine. Install it to start the background service."
+                : "The OpenCode 2 CLI was not found on this machine. Install it from the OpenCode website, then restart the background service."
               : `OpenCode CLI ${cliInstall?.installed ?? "?"} is older than the version this extension needs. Install the current release to continue.`}
           </p>
           {connDetail && <code className="err-detail">{connDetail}</code>}
@@ -69,11 +75,11 @@ export function ConnectionGate({
             className="primary"
             disabled={cliInstall?.installing === true}
             title={
-              cliInstall?.commands && cliInstall.commands.length > 0
-                ? `Tries, in order:\n${cliInstall.commands.join("\n")}`
-                : "Install the OpenCode CLI"
+              canInstall
+                ? `Tries, in order:\n${cliInstall?.commands?.join("\n")}`
+                : "Opens the OpenCode website"
             }
-            onClick={onInstallCli}
+            onClick={canInstall ? onInstallCli : onOpenInstallGuide}
           >
             {cliInstall?.installing === true ? "Installing…" : "Install OpenCode CLI"}
           </button>

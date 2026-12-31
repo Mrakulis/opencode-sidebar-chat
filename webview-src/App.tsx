@@ -669,7 +669,8 @@ export function App() {
   const [btw, setBtw] = useState<{ question: string; answer: string; error?: string } | null>(null);
   const btwBusyRef = useRef(false);
   /** CLI currency, pushed by the host; drives the header pill (the only surface). */
-  const { cliUpdate, setCliUpdate, applyCliUpdate, installCli } = useCliUpdate(setNotice);
+  const { cliUpdate, setCliUpdate, applyCliUpdate, installCli, openInstallGuide } =
+    useCliUpdate(setNotice);
   /**
    * The optional voice feature entry point. The host decides everything (the
    * feature switch, the model, whether the server holds a key, and the one-time
@@ -2896,11 +2897,15 @@ export function App() {
                 className="chip"
                 disabled={cliInstall.installing}
                 title={
-                  cliInstall.commands && cliInstall.commands.length > 0
-                    ? `Tries, in order:\n${cliInstall.commands.join("\n")}`
-                    : "Install the OpenCode CLI"
+                  (cliInstall.commands?.length ?? 0) > 0
+                    ? `Tries, in order:\n${cliInstall.commands?.join("\n")}`
+                    : "Opens the OpenCode website"
                 }
-                onClick={() => void installCli()}
+                onClick={() =>
+                  (cliInstall.commands?.length ?? 0) > 0
+                    ? void installCli()
+                    : void openInstallGuide()
+                }
               >
                 {cliInstall.installing ? "Installing…" : "Install OpenCode CLI"}
               </button>
@@ -2930,6 +2935,7 @@ export function App() {
                 )
             }
             onInstallCli={() => void installCli()}
+            onOpenInstallGuide={() => void openInstallGuide()}
             onRestart={() => void restartService()}
           />
         ) : !activeId ? (

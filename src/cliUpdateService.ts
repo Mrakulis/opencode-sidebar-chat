@@ -103,6 +103,8 @@ export interface CliUpdateDeps {
   waitForFree?: (file: string) => Promise<boolean>;
   /** Runs the interactive install (the `Install CLI` command). */
   installCli?: () => void;
+  /** Opens the OpenCode install guide when no method on this machine can install. */
+  openInstallGuide?: () => void;
   /** Ordered install commands a fresh install would try, probed locally. */
   installPlan?: () => Promise<string[]>;
   /** Runs the hidden fresh-install chain; injectable so tests never spawn one. */
@@ -272,14 +274,20 @@ export class CliUpdateService {
         : "CLI update check: no usable CLI on this machine",
     );
     if (manual) {
-      this.deps.notify?.(
-        installed
-          ? `OpenCode CLI ${installed} is older than the supported ${MIN_CLI_VERSION}. Install the current CLI to continue.`
-          : "No OpenCode CLI found on this machine. Use the Install button in the sidebar, or run 'OpenCode: Install CLI'.",
-        this.deps.installCli
+      const canInstall = commands.length > 0;
+      const message = installed
+        ? `OpenCode CLI ${installed} is older than the supported ${MIN_CLI_VERSION}. Install the current CLI to continue.`
+        : canInstall
+          ? "No OpenCode CLI found on this machine. Use the Install button in the sidebar, or run 'OpenCode: Install CLI'."
+          : "No OpenCode CLI found on this machine. Install it from the OpenCode website, then restart the background service.";
+      const action = canInstall
+        ? this.deps.installCli
           ? { label: "Install CLI", run: () => this.deps.installCli?.() }
-          : undefined,
-      );
+          : undefined
+        : this.deps.openInstallGuide
+          ? { label: "Open website", run: () => this.deps.openInstallGuide?.() }
+          : undefined;
+      this.deps.notify?.(message, action);
     }
     return this.set({
       problem: installed ? "unsupported" : "no-cli",
@@ -299,9 +307,7 @@ export class CliUpdateService {
     // The CLI's own policy decides whether an automatic run may look at all.
     // This is the same reading the terminal UI does, so a configuration that
     // tells OpenCode not to update itself is not overruled by this extension.
-    const policy = manual
-      ? undefined
-      : await this.deps.updatePolicy?.().catch(() => undefined);
+    const policy = manual ? undefined : await this.deps.updatePolicy?.().catch(() => undefined);
     const mode = manual
       ? this.deps.autoUpdate()
         ? "auto"
@@ -435,6 +441,22 @@ export class CliUpdateService {
       return this.set({ installing: false, result: why, resultTone: "error" });
     }
     const commands = await this.installPlan().catch(() => []);
+    if (commands.length === 0) {
+      // Nothing already on the machine can install the CLI. Never install a
+      // prerequisite (Node, bash): point at the OpenCode website instead.
+      const why =
+        "No supported install method was found on this machine. Install the OpenCode CLI from the OpenCode website, then try again.";
+      this.deps.log.warn(`CLI install skipped: ${why}`);
+      this.deps.openInstallGuide?.();
+      this.deps.notify?.(why);
+      return this.set({
+        installing: false,
+        problem: this.current.installed ? "unsupported" : "no-cli",
+        installCommands: [],
+        result: why,
+        resultTone: "error",
+      });
+    }
     this.set({
       installing: true,
       result: undefined,
@@ -586,7 +608,10 @@ export class CliUpdateService {
     // npm-owned one goes back to npm, anything else is left to its own tool.
     let repaired = false;
     let freed = false;
-    if (!install.ok && (isNetworkFailure(install.detail) || isCurlInstallerBlocked(install.detail))) {
+    if (
+      !install.ok &&
+      (isNetworkFailure(install.detail) || isCurlInstallerBlocked(install.detail))
+    ) {
       const ready = await this.freeForRepair(cli);
       freed = ready.stopped;
       if (ready.ready) {
@@ -756,7 +781,9 @@ export class CliUpdateService {
     }
     const free = await this.waitForFree(file);
     if (!free) {
-      this.deps.log.warn("CLI repair skipped: the binary is still locked after stopping the service");
+      this.deps.log.warn(
+        "CLI repair skipped: the binary is still locked after stopping the service",
+      );
       return { ready: false, stopped: true };
     }
     return { ready: true, stopped: true };

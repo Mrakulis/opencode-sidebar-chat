@@ -30,7 +30,7 @@ Six palettes and two densities, and a conversation width you pick, so a full-scr
 
 It is a client, not a fork. If the daemon does not serve a feature, this cannot invent it, and version-sensitive panels say so plainly when the daemon is too old.
 
-And it needs the CLI. **OpenCode: Install CLI** handles that, including a Windows machine with no Node.js, but nothing here works without `opencode` underneath.
+And it needs the CLI. When a supported installer is already on the machine (npm, bun, pnpm, yarn, Vite+, Homebrew, WinGet, or curl with bash), **OpenCode: Install CLI** can install it for you; otherwise it opens the OpenCode install page. Nothing here works without `opencode` underneath.
 
 ## Quick start
 
@@ -42,16 +42,16 @@ And it needs the CLI. **OpenCode: Install CLI** handles that, including a Window
 ## Requirements
 
 - **VS Code 1.96 or newer.**
-- **The OpenCode CLI**, installed locally as `opencode`. The extension can install it and keep it current for you.
+- **The OpenCode CLI**, installed locally as `opencode`. The extension can install it when a supported installer is already on the machine and keeps it current for you.
 
-Get it from the command palette with **OpenCode: Install CLI**, or follow the [OpenCode 2 install guide](https://opencode.ai/v2/docs) (`https://opencode.ai/docs` serves the same v2 install page).
+Get it from the command palette with **OpenCode: Install CLI**, or follow the [OpenCode 2 install guide](https://opencode.ai/v2/docs) (`https://opencode.ai/docs` serves the same v2 install page). If no supported installer is present, the command opens that guide instead of trying to install a prerequisite.
 
 <details>
 <summary><strong>Keeping the CLI current</strong></summary>
 
 The extension checks at most once every four hours whether that CLI is current. When a newer release exists, the header shows a **CLI 2.0.x → 2.0.y** pill with an update action; there is no separate update bar and no skip, so an available update stays visible until you take it. Run **OpenCode: Check CLI Updates** to check on demand, or turn the automatic check off with `cli.checkForUpdates`.
 
-Set `cli.autoUpdate` if you would rather not be asked: the extension then updates the CLI as soon as it finds a newer release. This follows the CLI's own `update` setting in your opencode config as well, so `"update": "auto"` does the same thing and `"update": "disable"` stops the extension checking on its own (**OpenCode: Check CLI Updates** still works when you ask). Either way the update is the CLI's own (`opencode upgrade`), which picks both the package manager that actually owns your install (npm, pnpm, bun, yarn, vp, Homebrew, or the standalone installer) and the release itself, so the version in the pill is what we last saw published rather than a pin, and it comes from the same release channel the CLI reads. If the CLI cannot reach that channel at all, the extension fetches the same release itself: through npm for an npm-installed CLI, or from opencode.ai for the standalone install. Updating the CLI restarts the background service for you when no sessions are running, so the new build is actually in use; if sessions are live it leaves the service alone and offers a **Restart service** button instead. On Windows the service is stopped for the swap while the running build is locked, and started again afterwards.
+Set `cli.autoUpdate` if you would rather not be asked: the extension then updates the CLI as soon as it finds a newer release. This follows the CLI's own `update` setting in your opencode config as well, so `"update": "auto"` does the same thing and `"update": "disable"` stops the extension checking on its own (**OpenCode: Check CLI Updates** still works when you ask). Either way the update is the CLI's own (`opencode upgrade`), which picks both the package manager that actually owns your install (npm, pnpm, bun, yarn, vp, Homebrew, WinGet, or the standalone installer) and the release itself, so the version in the pill is what we last saw published rather than a pin, and it comes from the same release channel the CLI reads. If the CLI cannot reach that channel at all, the extension fetches the same release itself: through npm for an npm-installed CLI, or from opencode.ai for the standalone install. Updating the CLI restarts the background service for you when no sessions are running, so the new build is actually in use; if sessions are live it leaves the service alone and offers a **Restart service** button instead. On Windows the service is stopped for the swap while the running build is locked, and started again afterwards.
 
 If you still have the pre-release `opencode2` binary from the OpenCode 2 beta, it keeps working as a fallback and the update prompt will offer to move you to the released CLI.
 
@@ -60,7 +60,7 @@ If you still have the pre-release `opencode2` binary from the OpenCode 2 beta, i
 <details>
 <summary><strong>Windows without Node.js</strong></summary>
 
-A Windows machine with no Node.js is covered: the extension downloads the standalone build from opencode.ai using the `curl` and `tar` that Windows already ships.
+WinGet is supported as an install method on Windows (`winget install --id Anomaly.OpenCode --exact`), and the extension can run it from the Install button when WinGet is present. A machine with none of the supported installers is sent to the OpenCode install page; the extension never installs Node.js, bash or another prerequisite for you.
 
 </details>
 
@@ -91,7 +91,7 @@ The extension builds against `@opencode/client` 2.x. Newer or older service vers
 | `OpenCode: Show Extension Server URL`  | Show the companion server's address for this window                  |
 | `OpenCode: Restart Extension Server`   | Restart the in-process companion server                              |
 | `OpenCode: Open Terminal`              | Launch the CLI in a terminal                                         |
-| `OpenCode: Install CLI`                | Install or update the CLI (npm, curl, brew, or the standalone build) |
+| `OpenCode: Install CLI`                | Install the CLI with a detected installer, or open the install page   |
 | `OpenCode: Check CLI Updates`          | Compare the installed CLI with the released one                      |
 | `OpenCode: Start Companion Server`     | Open the Companion panel: server, URL and pairing QR                 |
 | `OpenCode: Stop Companion Server`      | Stop the pairing server                                              |

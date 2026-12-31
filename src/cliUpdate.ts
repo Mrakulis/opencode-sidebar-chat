@@ -10,6 +10,14 @@
 export const CLI_PACKAGE = "@opencode/cli";
 
 /**
+ * Where the Install button sends a machine with no supported install method.
+ *
+ * The docs page opens on the per-platform install tabs. It is only a pointer:
+ * the extension never tries to supply a missing prerequisite (no Node, no bash).
+ */
+export const CLI_INSTALL_GUIDE_URL = "https://opencode.ai/docs/";
+
+/**
  * Release channel we ask about, plus the artifact variant and distribution.
  *
  * These mirror what the CLI bakes into its own build (`packages/cli/src/version.ts`
@@ -262,13 +270,20 @@ export function stripAnsi(value: string): string {
 /**
  * Install methods this machine can actually run, in the order we try them.
  *
- * npm is first because it is what the extension itself uses everywhere else
- * and the only one that works on Windows (the docs list no supported Windows
- * package manager). bun/pnpm/yarn cover Node users on every platform; brew and
- * the official curl script are POSIX-only. Every command installs the current
+ * npm is first because it is what the extension itself uses everywhere else.
+ * bun/pnpm/yarn cover Node users on every platform, with Vite+ (`vp`) as the
+ * other Node manager the CLI's own updater supports. AUR (`paru`) and `mise`
+ * from the website are not offered in-app: `opencode upgrade` does not support
+ * them, so a binary installed that way could not keep itself updated here.
+ * brew and the official curl script are POSIX-only, and the curl script is only
+ * offered when bash is also present (it is a `curl | bash` pipe). WinGet is the
+ * Windows-native method the
+ * OpenCode site itself recommends, and the CLI's own updater detects a WinGet
+ * install (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Anomaly.OpenCode_*`) and
+ * upgrades it through `winget upgrade`. Every command installs the current
  * release, so a fresh install can never drift from the channel.
  */
-export type InstallManager = "npm" | "bun" | "pnpm" | "yarn" | "brew" | "curl";
+export type InstallManager = "npm" | "bun" | "pnpm" | "yarn" | "vp" | "winget" | "brew" | "curl";
 
 export interface CliInstallOption {
   manager: InstallManager;
@@ -315,6 +330,17 @@ export function installCommandsFor(
   }
   if (has("yarn")) {
     out.push({ manager: "yarn", label: "yarn", command: `yarn global add ${CLI_PACKAGE}@latest` });
+  }
+  if (has("vp")) {
+    out.push({ manager: "vp", label: "Vite+", command: `vp install -g ${CLI_PACKAGE}` });
+  }
+  if (platform === "win32" && has("winget")) {
+    out.push({
+      manager: "winget",
+      label: "WinGet",
+      command:
+        "winget install --id Anomaly.OpenCode --exact --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity",
+    });
   }
   if (platform !== "win32" && has("brew")) {
     out.push({
@@ -377,23 +403,6 @@ export function networkFailureMessage(detail: string): string {
  */
 export function isCurlInstallerBlocked(detail: string): boolean {
   return /Git Bash is required/i.test(detail);
-}
-
-/**
- * The honest answer for a machine that has nothing to install with.
- *
- * The list is per platform on purpose: Windows is probed for the Node managers
- * only, and the official install script is a bash script that Windows cannot
- * run, so naming brew and curl there (as this used to) sent the user to install
- * something that could not help. On Windows the standalone build is downloaded
- * with the `curl` and `tar` the OS already ships, so their absence is the thing
- * worth saying.
- */
-export function noInstallMethodMessage(platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") {
-    return "no install method was found on PATH: no Node.js package manager (npm, bun, pnpm or yarn), and no curl plus tar to download the standalone build with. Install Node.js from nodejs.org, then try again.";
-  }
-  return "no install method was found on PATH, so this extension has nothing to install with (looked for npm, bun, pnpm, yarn, brew and curl). Install curl or Node.js, then try again.";
 }
 
 /**

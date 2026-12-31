@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -33,6 +34,17 @@ export function wellKnownCliLocations(
       path.join(home, ".opencode", "bin", `${name}.exe`),
       path.join(home, ".opencode", "bin", `${name}.cmd`),
     );
+    // WinGet portable package (`winget install --id Anomaly.OpenCode --exact`).
+    // Measured 2026-12-31: it extracts to
+    // %LOCALAPPDATA%\Microsoft\WinGet\Packages\Anomaly.OpenCode_<source>\opencode.exe
+    // and adds that directory to the USER PATH. A running VS Code never sees
+    // that PATH edit, so an in-app WinGet install is only visible afterwards if
+    // we probe the package directory directly. Only the real `opencode` name is
+    // published there.
+    if (name === "opencode") {
+      const localAppData = env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+      out.push(...wingetPackageBins(localAppData));
+    }
     // npm layout under %APPDATA%\npm - where `npm i -g @opencode/cli` drops
     // the real binaries next to the cmd shims. GUI-launched VS Code
     // often has a minimal PATH without %APPDATA%\npm, so we must probe
@@ -98,4 +110,25 @@ export function wellKnownCliLocations(
  */
 export function pathProbeCommand(name: string): string {
   return `command -v ${name}`;
+}
+
+/**
+ * The `opencode.exe` inside each installed WinGet Anomaly.OpenCode package.
+ *
+ * The package identifier is followed by the source name
+ * (`Anomaly.OpenCode_Microsoft.Winget.Source_...`), so the prefix is matched
+ * rather than the exact directory. A missing or unreadable WinGet directory
+ * just means "no WinGet install", never an error.
+ */
+function wingetPackageBins(localAppData: string): string[] {
+  const root = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("Anomaly.OpenCode_"))
+    .map((entry) => path.join(root, entry.name, "opencode.exe"));
 }
