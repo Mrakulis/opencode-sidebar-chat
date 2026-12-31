@@ -386,11 +386,14 @@ export function Composer(props: Props) {
 
   const submitSlash = useCallback(
     (entry: SlashEntry) => {
-      // Everything after the command token is its argument payload.
-      // entry.name is server-catalog data — escape it so metacharacters
-      // (dots, dashes, regex syntax) can't break routing or ReDoS the match.
-      const safe = entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const m = new RegExp(`^\\s*/${safe}\\s*([\\s\\S]*)$`, "i").exec(text.trim());
+      // Everything after the command token is its argument payload. Any alias
+      // is accepted as the token too. Names are catalog/builtin data — escape
+      // them so metacharacters (dots, dashes, regex syntax) can't break routing
+      // or ReDoS the match.
+      const safe = [entry.name, ...(entry.aliases ?? [])]
+        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("|");
+      const m = new RegExp(`^\\s*/(?:${safe})\\s*([\\s\\S]*)$`, "i").exec(text.trim());
       const rest = (m?.[1] ?? "").trim();
       setText("");
       setSlashOpen(false);

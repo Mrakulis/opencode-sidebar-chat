@@ -4,6 +4,7 @@ import {
   filterVisibleModels,
   groupByProvider,
   isFreeCatalogModel,
+  modelCapabilityTags,
   modelKey,
   parseModelKey,
   pickNewSessionModel,
@@ -16,6 +17,41 @@ const m = (providerID: string, id: string, name?: string) => ({
   providerID,
   id,
   name,
+});
+
+describe("modelCapabilityTags", () => {
+  it("summarises variants, capabilities, media input, status and release month", () => {
+    const released = Date.UTC(2026, 0, 15);
+    assert.deepEqual(
+      modelCapabilityTags({
+        providerID: "openai",
+        id: "gpt-5",
+        variants: [{ id: "low" }, { id: "high" }],
+        capabilities: {
+          tools: true,
+          temperature: true,
+          input: ["text", "image", "audio"],
+          output: ["text"],
+        },
+        status: "beta",
+        released,
+      }),
+      ["variants: low, high", "tools", "temperature", "vision+audio", "beta", "released 2026-01"],
+    );
+  });
+
+  it("returns no tags for a bare model row and skips the active status", () => {
+    assert.deepEqual(modelCapabilityTags({ providerID: "x", id: "y" }), []);
+    assert.deepEqual(
+      modelCapabilityTags({
+        providerID: "x",
+        id: "y",
+        capabilities: { tools: false, input: ["text"] },
+        status: "active",
+      }),
+      [],
+    );
+  });
 });
 
 describe("modelKey / parseModelKey", () => {

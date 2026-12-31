@@ -6,6 +6,7 @@ import {
   extensionOf,
   imageMimeFor,
   isTextPreviewable,
+  mediaHashFromUri,
   planAttachmentPreview,
 } from "../src/attachmentPreview";
 
@@ -52,6 +53,24 @@ describe("isTextPreviewable", () => {
     assert.equal(isTextPreviewable("doc.pdf", "application/pdf"), false);
     assert.equal(isTextPreviewable("clip.mp4", "video/mp4"), false);
     assert.equal(isTextPreviewable("blob.bin", "application/octet-stream"), false);
+  });
+});
+
+describe("mediaHashFromUri", () => {
+  it("extracts the hash from a daemon media path or absolute URL", () => {
+    assert.equal(mediaHashFromUri("/api/experimental/media/abc123"), "abc123");
+    assert.equal(mediaHashFromUri("http://127.0.0.1:4096/api/experimental/media/abc123"), "abc123");
+    assert.equal(
+      mediaHashFromUri("https://host.example/api/experimental/media/abc123?download=1"),
+      "abc123",
+    );
+  });
+
+  it("ignores ordinary, nested and empty references", () => {
+    assert.equal(mediaHashFromUri("file:///tmp/image.png"), undefined);
+    assert.equal(mediaHashFromUri("/api/experimental/media/"), undefined);
+    assert.equal(mediaHashFromUri("/api/experimental/media/a/b"), undefined);
+    assert.equal(mediaHashFromUri(""), undefined);
   });
 });
 

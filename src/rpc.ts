@@ -7,9 +7,18 @@ import { canonicalizeDirectory, planWorkspaceFile } from "./directory";
 import { attachmentDir, pruneAttachmentDir } from "./attachmentTemp";
 import { launchSubagent } from "./subagentLaunch";
 import { composeBtwPrompt } from "./btwPrompt";
+import {
+  normalizeSideList,
+  normalizeSideMetadata,
+  normalizeSideThread,
+  sideCreateFailure,
+  SIDE_THREADS_UNAVAILABLE,
+} from "./sideThreads";
 import { buildPromptSendInput } from "./promptSend";
 import {
+  PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_TEXT_MAX_BYTES,
+  mediaHashFromUri,
   planAttachmentPreview,
   type AttachmentPreviewResult,
 } from "./attachmentPreview";
@@ -24,7 +33,12 @@ import {
 import { AgentFileDecorations } from "./fileDecorations";
 import { ArtifactPreviewPanel } from "./artifactPanel";
 import { automationRows, scheduleRows } from "./automationRows";
-import { automationUpdateFailure, buildAutomationUpdate } from "./automationUpdate";
+import {
+  automationCreateFailure,
+  automationUpdateFailure,
+  buildAutomationCreate,
+  buildAutomationUpdate,
+} from "./automationUpdate";
 import { readProviderDiscovery, validateDiscoveryInput } from "./providerDiscovery";
 import { normalizeContextUsage } from "./contextUsage";
 import {
@@ -522,6 +536,60 @@ export function createRpcDispatcher(
     },
     /** Archive or restore a session (archive is durable server state). */
     "session.archive": (p) => api.sessionArchive(str(p, "sessionID"), p.archived === true),
+    /**
+     * Side threads (OpenCode 2.7.0, `side_threads` flag): persistent follow-up
+     * conversations forked from a session's context. A daemon without the routes
+     * (or with the flag off) answers 404/403/503, which reads as unavailable,
+     * not as an empty list or an error.
+     */
+    "side.list": async (p) => {
+      const sessionID = str(p, "sessionID");
+      const raw = await daemonCall(
+        "GET",
+        `/api/experimental/session/${encodeURIComponent(sessionID)}/side`,
+      );
+      if (raw === undefined) {
+        return { available: false, threads: [], message: SIDE_THREADS_UNAVAILABLE };
+      }
+      return { available: true, threads: normalizeSideList(raw) };
+    },
+    "side.create": async (p) => {
+      const sessionID = str(p, "sessionID");
+      const question = str(p, "question").trim();
+      if (!question) throw new Error("rpc: side thread requires a question");
+      const raw = await daemonFetchRaw(
+        "POST",
+        `/api/experimental/session/${encodeURIComponent(sessionID)}/side`,
+        { question },
+        { timeoutMs: 30_000 },
+      );
+      if (!raw) {
+        return {
+          ok: false,
+          message: "The OpenCode service did not answer. Try again when the connection is back.",
+        };
+      }
+      if (!raw.ok) return sideCreateFailure(raw.status, raw.bytes.toString("utf8"));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw.bytes.toString("utf8"));
+      } catch {
+        return { ok: false, message: "The daemon returned an unreadable side thread." };
+      }
+      const thread = normalizeSideThread(parsed);
+      if (!thread) {
+        return { ok: false, message: "The daemon answered, but not with a side thread." };
+      }
+      return { ok: true, thread };
+    },
+    "side.metadata": async (p) => {
+      const sessionID = str(p, "sessionID");
+      const raw = await daemonCall(
+        "GET",
+        `/api/experimental/session/${encodeURIComponent(sessionID)}/side/metadata`,
+      );
+      return { metadata: normalizeSideMetadata(raw) };
+    },
     /** Server-side session search + cursor pagination. */
     "session.search": (p) => {
       const dir = optStr(p, "directory") ?? preferredDirectory();
@@ -894,6 +962,34 @@ export function createRpcDispatcher(
       }
       return { available: false, rows: [] };
     },
+    /**
+     * Create an automation (2.3.1+ `POST /api/experimental/automation`). The
+     * schedule family that 2.3.1 removed had its own create shape; this form
+     * speaks only the current automation vocabulary, and an older daemon answers
+     * "Creating automations needs OpenCode 2.3.1 or newer."
+     */
+    "schedules.create": async (p) => {
+      const input = buildAutomationCreate(p);
+      const raw = await daemonFetchRaw("POST", "/api/experimental/automation", input, {
+        timeoutMs: 15_000,
+      });
+      if (!raw) return { ok: false, message: "The service did not answer." };
+      if (!raw.ok) return automationCreateFailure(raw.status, raw.bytes.toString("utf8"));
+      let id: string | undefined;
+      try {
+        const parsed = JSON.parse(raw.bytes.toString("utf8")) as unknown;
+        const row =
+          parsed && typeof parsed === "object"
+            ? ((parsed as { data?: unknown }).data ?? parsed)
+            : undefined;
+        if (row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") {
+          id = (row as { id: string }).id;
+        }
+      } catch {
+        /* the row is optional; a 2xx means it was created */
+      }
+      return { ok: true, ...(id ? { id } : {}) };
+    },
     "schedules.set": async (p) => {
       const id = str(p, "id");
       const action = optStr(p, "action");
@@ -937,9 +1033,10 @@ export function createRpcDispatcher(
       return { ok: res !== undefined };
     },
     /**
-     * Edit an automation in place (2.6.0): name and/or timeout only.
-     * Timeout is a positive duration string or false to clear; prompt actions
-     * reject it server-side, and the drawer hides that field for them.
+     * Edit an automation in place (2.6.0): name, timeout, trigger, action,
+     * expiry and state. Timeout is a positive duration string or false to
+     * clear; prompt actions reject it server-side, and the drawer hides that
+     * field for them.
      */
     "schedules.update": async (p) => {
       const update = buildAutomationUpdate(p);
@@ -2302,6 +2399,55 @@ export function createRpcDispatcher(
       const raw = str(p, "uri");
       const name = optStr(p, "name");
       const mime = optStr(p, "mime");
+      // A daemon media reference (`experimental.media_blob`): the webview cannot
+      // send the daemon's auth, so the host fetches the bytes and inlines them.
+      const mediaHash = mediaHashFromUri(raw);
+      if (mediaHash) {
+        try {
+          const res = await daemonFetchRaw(
+            "GET",
+            `/api/experimental/media/${encodeURIComponent(mediaHash)}`,
+            undefined,
+            {
+              timeoutMs: 15_000,
+              maxBytes: PREVIEW_IMAGE_MAX_BYTES,
+              tooLargeMessage: "The media file is too large to preview inline.",
+            },
+          );
+          if (!res) return { kind: "none", reason: "unreadable", path: raw };
+          if (!res.ok) return { kind: "none", reason: "unreadable", path: raw };
+          const contentType = (res.contentType.split(";")[0] ?? "").trim().toLowerCase();
+          const effectiveMime =
+            contentType && contentType !== "application/octet-stream"
+              ? contentType
+              : (mime ?? contentType);
+          const label = name ?? mediaHash;
+          const plan = planAttachmentPreview({
+            size: res.bytes.byteLength,
+            mime: effectiveMime,
+            name: label,
+          });
+          if (plan.kind === "none") return { ...plan, path: raw };
+          if (plan.kind === "image") {
+            return {
+              kind: "image",
+              dataUrl: `data:${plan.mime};base64,${res.bytes.toString("base64")}`,
+              path: raw,
+            };
+          }
+          if (plan.kind === "text") {
+            return {
+              kind: "text",
+              text: res.bytes.subarray(0, PREVIEW_TEXT_MAX_BYTES).toString("utf8"),
+              truncated: res.bytes.byteLength > PREVIEW_TEXT_MAX_BYTES,
+              path: raw,
+            };
+          }
+          return { kind: "none", reason: "binary", path: raw };
+        } catch {
+          return { kind: "none", reason: "too-large", path: raw };
+        }
+      }
       // Resolve the target. Tool file parts sometimes carry a bare host path
       // (`C:\...`) instead of a `file:` URI, so check for one first: `Uri.parse`
       // would read a Windows drive letter as a scheme. Anything else (http,

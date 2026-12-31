@@ -19,6 +19,8 @@ describe("filterSlashEntries", () => {
     assert.equal(filterSlashEntries(entries, "").length, 4);
     assert.equal(filterSlashEntries(entries, "   ").length, 4);
   });
+  // The new alias-aware filter is exercised below so a renamed upstream command
+  // stays discoverable under its old spelling.
   it("does not throw on drifted catalog rows without a name", () => {
     const drifted: SlashEntry[] = [
       { kind: "command", name: undefined as unknown as string },
@@ -31,6 +33,20 @@ describe("filterSlashEntries", () => {
     );
     // unnamed row survives the empty-query pass with an empty-string name
     assert.ok(filterSlashEntries(drifted, "").some((e) => !e.name));
+  });
+  it("matches upstream aliases as well as the primary name", () => {
+    const withAliases: SlashEntry[] = [
+      ...entries,
+      { kind: "command", name: "compact", aliases: ["summarize"], local: true },
+    ];
+    assert.deepEqual(
+      filterSlashEntries(withAliases, "summarize").map((e) => e.name),
+      ["compact"],
+    );
+    assert.deepEqual(
+      filterSlashEntries(withAliases, "COMP").map((e) => e.name),
+      ["compact"],
+    );
   });
   it("matches case-insensitively on name", () => {
     const got = filterSlashEntries(entries, "RE");

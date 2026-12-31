@@ -48,6 +48,7 @@ describe("automationRows", () => {
         lastOutcome: "fired",
         trigger: { type: "cron", cron: "0 3 * * *", tz: "Europe/Berlin" },
         actionKind: "prompt",
+        action: { type: "prompt", prompt: "review", to: { type: "session" } },
         running: true,
       },
     ]);

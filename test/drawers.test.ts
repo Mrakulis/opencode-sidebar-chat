@@ -22,9 +22,11 @@ describe("DRAWER_IDS", () => {
     assert.equal(new Set(DRAWER_IDS).size, DRAWER_IDS.length);
   });
 
-  it("includes the media and speech drawers", () => {
+  it("includes the media, speech, side-thread and help drawers", () => {
     assert.equal(isDrawerId("assets"), true);
     assert.equal(isDrawerId("speech"), true);
+    assert.equal(isDrawerId("sideThreads"), true);
+    assert.equal(isDrawerId("help"), true);
   });
 
   it("no longer opens the removed environment-secrets drawer", () => {

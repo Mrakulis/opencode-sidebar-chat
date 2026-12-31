@@ -10,9 +10,9 @@ Complete license texts for every package below follow the package lists.
 
 Bundled into dist/ and media/webview/ (15 packages):
 
-  @opencode/client 2.1.4 - MIT
-  @opencode/protocol 2.1.4 - MIT
-  @opencode/schema 2.1.4 - MIT
+  @opencode/client 2.7.0 - MIT
+  @opencode/protocol 2.7.0 - MIT
+  @opencode/schema 2.7.0 - MIT
   @opentunnel/client 0.4.0 - MIT
   @opentunnel/protocol 0.4.0 - MIT
   @standard-schema/spec 1.1.0 - MIT
@@ -37,7 +37,7 @@ Shipped verbatim from node_modules/, the systray runtime closure (7 packages):
   universalify 0.1.2 - MIT
 
 ================================================================================
-@opencode/client 2.1.4 - MIT
+@opencode/client 2.7.0 - MIT
 ================================================================================
 
 The npm package omits its LICENSE file. This is the standard MIT text with the
@@ -66,7 +66,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@opencode/protocol 2.1.4 - MIT
+@opencode/protocol 2.7.0 - MIT
 ================================================================================
 
 The npm package omits its LICENSE file. This is the standard MIT text with the
@@ -95,7 +95,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@opencode/schema 2.1.4 - MIT
+@opencode/schema 2.7.0 - MIT
 ================================================================================
 
 The npm package omits its LICENSE file. This is the standard MIT text with the

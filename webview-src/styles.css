@@ -7974,3 +7974,32 @@ because
   unicode-bidi: normal;
   text-align: left;
 }
+
+/* Automation create/edit form (SchedulesDrawer) */
+.automation-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oc2-space-2);
+  padding: var(--oc2-space-2) var(--oc2-space-3);
+}
+.automation-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  white-space: normal;
+  overflow: visible;
+}
+.automation-form .search,
+.automation-form textarea.search {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+.automation-form textarea.search {
+  resize: vertical;
+  min-height: 64px;
+}
+.side-thread-bar .notice-text {
+  flex: 1;
+}

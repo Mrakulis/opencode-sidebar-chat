@@ -6,6 +6,7 @@ import type { SlashEntry } from "./lib/slash";
 import { isAssistant, isUser, rpc, type AnyMessage, type SessionSummary } from "./lib/rpc";
 import { formatWebSearchPrompt, parseWebCommand } from "./lib/websearch";
 import { isBtwCommand, parseBtwCommand } from "./lib/btw";
+import { isSideCommand, parseSideCommand } from "./lib/side";
 import {
   contextPercent,
   formatCost,
@@ -97,6 +98,8 @@ import { AssetsDrawer } from "./components/AssetsDrawer";
 import { SpeechDrawer } from "./components/SpeechDrawer";
 import { audioDataUrl } from "./lib/speech";
 import { SchedulesDrawer } from "./components/SchedulesDrawer";
+import { SideThreadsDrawer } from "./components/SideThreadsDrawer";
+import { HelpDrawer } from "./components/HelpDrawer";
 import { SkillsDrawer } from "./components/SkillsDrawer";
 import { childrenOf, isSubagentActive } from "./lib/subagents";
 
@@ -384,6 +387,8 @@ export function App() {
   const environmentOpen = activeDrawer === "environment";
   const companionOpen = activeDrawer === "companion";
   const skillsOpen = activeDrawer === "skills";
+  const sideThreadsOpen = activeDrawer === "sideThreads";
+  const helpOpen = activeDrawer === "help";
   const setManagerOpen = drawerSetter("models", setActiveDrawer);
   const setTimelineOpen = drawerSetter("timeline", setActiveDrawer);
   const setThemesOpen = drawerSetter("themes", setActiveDrawer);
@@ -405,6 +410,31 @@ export function App() {
   const setEnvironmentOpen = drawerSetter("environment", setActiveDrawer);
   const setCompanionOpen = drawerSetter("companion", setActiveDrawer);
   const setSkillsOpen = drawerSetter("skills", setActiveDrawer);
+  const setSideThreadsOpen = drawerSetter("sideThreads", setActiveDrawer);
+  const setHelpOpen = drawerSetter("help", setActiveDrawer);
+  /**
+   * When the active session is itself a side thread, the main session its
+   * metadata points at; undefined for an ordinary session or an older daemon.
+   * Selecting a session resets it before the metadata read answers, so a late
+   * reply can never label the next session as a side thread.
+   */
+  const [sideMainId, setSideMainId] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setSideMainId(undefined);
+    if (!activeId) return;
+    let cancelled = false;
+    rpc
+      .call<{ metadata?: { mainSessionID?: string } | null }>("side.metadata", {
+        sessionID: activeId,
+      })
+      .then((res) => {
+        if (!cancelled) setSideMainId(res?.metadata?.mainSessionID ?? undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
   /** Subagent runs (child sessions) of the active session in its folder. */
   const childSubs = useMemo(() => {
     const children = childrenOf(sessions, activeId);
@@ -1456,6 +1486,7 @@ export function App() {
                 if (a === "worktrees") bump("worktree");
                 if (a === "instructions") bump("instructions");
                 if (a === "assets") bump("assets");
+                if (a === "artifacts") bump("artifacts");
                 if (a === "inbox") {
                   bump("inbox");
                   void refreshQueued();
@@ -1946,6 +1977,55 @@ export function App() {
       delivery?: "steer" | "queue",
       mentions?: { agents: AgentMention[]; skills: SkillMention[] },
     ) => {
+      // `/side <question>`: 2.7.0's persistent side thread. Creates a stored side
+      // session forked from this conversation's context and opens it; `/btw`
+      // stays the stateless one-shot dialog. It needs an existing conversation
+      // because the fork reads that session's history.
+      if (isSideCommand(text)) {
+        const sideCommand = parseSideCommand(text);
+        if (!sideCommand) {
+          setNotice("Add a question after /side, for example: /side why did step 2 fail?");
+          return;
+        }
+        const from = activeIdRef.current;
+        if (!from) {
+          setNotice(
+            "Open a conversation first: /side starts a side thread from the current chat's context.",
+          );
+          return;
+        }
+        setNotice(null);
+        try {
+          const res = await rpc.call<{
+            ok?: boolean;
+            thread?: { id: string; title?: string };
+            message?: string;
+          }>("side.create", { sessionID: from, question: sideCommand.question });
+          if (!res?.ok || !res.thread?.id) {
+            setNotice(res?.message ?? "Could not start a side thread.");
+            return;
+          }
+          const thread = res.thread;
+          await refreshSessions();
+          const now = Date.now();
+          const fallback: SessionSummary = {
+            id: thread.id,
+            ...(thread.title ? { title: thread.title } : {}),
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: now, updated: now },
+            location: { directory: composerDirectoryRef.current ?? "" },
+          };
+          setSessions((prev) =>
+            prev.some((s) => s.id === thread.id) ? prev : [fallback, ...prev],
+          );
+          setSideMainId(from);
+          selectSession(thread.id);
+        } catch (e) {
+          setNotice(`Couldn't start a side thread: ${errorMessage(e)}`);
+        }
+        return;
+      }
       // Lazy creation: if no session is active but the project has none, create one on first send.
       let targetId = activeIdRef.current;
       if (!targetId) {
@@ -2098,7 +2178,16 @@ export function App() {
         throw error;
       }
     },
-    [activeId, sessions.length, newSession, refreshMessages, refreshQueued, agentKind],
+    [
+      activeId,
+      sessions.length,
+      newSession,
+      refreshMessages,
+      refreshQueued,
+      refreshSessions,
+      selectSession,
+      agentKind,
+    ],
   );
 
   /**
@@ -2274,6 +2363,30 @@ export function App() {
     void updateSettings([{ key: "ui.theme", value: next }]);
   }, [cfg?.ui.theme, updateSettings]);
 
+  const copyTranscript = useCallback(async (): Promise<void> => {
+    const md = buildTranscript(messagesRef.current);
+    try {
+      await rpc.call("transcript.copy", { markdown: md });
+    } catch {
+      /* clipboard unavailable */
+    }
+  }, []);
+
+  const forkActive = useCallback(async (): Promise<void> => {
+    if (!activeId) return;
+    const forked = await rpc
+      .call<SessionSummary>("session.fork", { sessionID: activeId })
+      .catch((e: unknown) => {
+        console.warn("[oc2] session.fork failed", e);
+        setNotice(`Couldn't fork session: ${e instanceof Error ? e.message : String(e)}`);
+        return undefined;
+      });
+    if (forked) {
+      await refreshSessions();
+      selectSession(forked.id);
+    }
+  }, [activeId, refreshSessions, selectSession]);
+
   /** Client-side builtins surfaced in the slash menu — the official apps
    * hard-code these; the V2 API does not serve them. Each maps to a real
    * GUI action that already exists here. */
@@ -2290,6 +2403,7 @@ export function App() {
         kind: "command",
         name: "sessions",
         description: "Open the sessions drawer",
+        aliases: ["resume", "continue"],
         local: true,
         run: () => setDrawerOpen(true),
       },
@@ -2309,6 +2423,136 @@ export function App() {
       },
       {
         kind: "command",
+        name: "automation",
+        description: "Open automations (create, run, pause, edit scheduled work)",
+        aliases: ["schedule", "automations"],
+        local: true,
+        run: () => setSchedulesOpen(true),
+      },
+      {
+        kind: "command",
+        name: "models",
+        description: "Open the model manager (visibility, favorites, default)",
+        local: true,
+        run: () => setManagerOpen(true),
+      },
+      {
+        kind: "command",
+        name: "mcps",
+        description: "Open MCP servers and resources",
+        local: true,
+        run: () => setMcpOpen(true),
+      },
+      {
+        kind: "command",
+        name: "plugins",
+        description: "Open providers, integrations and plugins",
+        local: true,
+        run: () => setProvidersOpen(true),
+      },
+      {
+        kind: "command",
+        name: "connect",
+        description: "Connect a provider or integration",
+        local: true,
+        run: () => setProvidersOpen(true),
+      },
+      {
+        kind: "command",
+        name: "worktrees",
+        description: "Open worktrees for this project",
+        local: true,
+        run: () => setWorktreesOpen(true),
+      },
+      {
+        kind: "command",
+        name: "terminal",
+        description: "Open the host terminal",
+        local: true,
+        run: () => setTerminalOpen(true),
+      },
+      {
+        kind: "command",
+        name: "stats",
+        description: "Open usage, tokens and cost statistics",
+        local: true,
+        run: () => setUsageOpen(true),
+      },
+      {
+        kind: "command",
+        name: "settings",
+        description: "Open this extension's settings in VS Code",
+        local: true,
+        run: () => void rpc.call("settings.open").catch(() => undefined),
+      },
+      {
+        kind: "command",
+        name: "pair",
+        description: "Open Mobile & Companion pairing",
+        local: true,
+        run: () => setCompanionOpen(true),
+      },
+      {
+        kind: "command",
+        name: "status",
+        description: "Show connection and current session status",
+        local: true,
+        run: () => {
+          const state = !activeId
+            ? "no session selected"
+            : busy
+              ? "the current session is working"
+              : "the current session is idle";
+          const text = `Server: ${conn}${conn === "connected" ? "" : " (not connected)"} · ${state}.`;
+          if (conn === "connected") setNotice(text, "ok");
+          else setNotice(text);
+        },
+      },
+      {
+        kind: "command",
+        name: "rename",
+        description: "Rename the current session (e.g. /rename nightly review)",
+        local: true,
+        run: () => setComposerPrefill({ text: "/rename " }),
+        runWithArgs: (args) => {
+          if (!activeId) {
+            setNotice("Open a session first to rename it.");
+            return;
+          }
+          const title = args.trim();
+          if (!title) {
+            setNotice("Add a name after /rename, for example: /rename nightly review");
+            return;
+          }
+          void rpc
+            .call("session.rename", { sessionID: activeId, title })
+            .then(() => refreshSessions())
+            .catch((e: unknown) => setNotice(`Couldn't rename the session: ${errorMessage(e)}`));
+        },
+      },
+      {
+        kind: "command",
+        name: "fork",
+        description: "Fork the current session into a new conversation",
+        local: true,
+        run: () => void forkActive(),
+      },
+      {
+        kind: "command",
+        name: "copy",
+        description: "Copy the session transcript to the clipboard",
+        local: true,
+        run: () => void copyTranscript(),
+      },
+      {
+        kind: "command",
+        name: "diff",
+        description: "Review the uncommitted working changes file by file",
+        local: true,
+        run: () => void openWorkingDiff(),
+      },
+      {
+        kind: "command",
         name: "web",
         description: "Search the web, then ask (e.g. /web tailwind v4)",
         local: true,
@@ -2320,7 +2564,7 @@ export function App() {
       {
         kind: "command",
         name: "btw",
-        description: "Ask a side question (answer is not added to the conversation)",
+        description: "Ask a one-shot side question (answer is not added to the conversation)",
         local: true,
         run: () => setComposerPrefill({ text: "/btw " }),
         // Same for `/btw why?`: the send path parses the question and asks.
@@ -2328,8 +2572,18 @@ export function App() {
       },
       {
         kind: "command",
+        name: "side",
+        description: "Start a persistent side thread from this chat (e.g. /side why?)",
+        local: true,
+        run: () => setComposerPrefill({ text: "/side " }),
+        // Same for `/side why?`: the send path creates the thread and opens it.
+        runWithArgs: (args) => void sendMessage(`/side ${args}`).catch(() => undefined),
+      },
+      {
+        kind: "command",
         name: "compact",
         description: "Compact the current session",
+        aliases: ["summarize"],
         local: true,
         run: () => {
           if (activeId)
@@ -2454,17 +2708,15 @@ export function App() {
       {
         kind: "command",
         name: "help",
-        description: "List the client-side commands this sidebar adds",
+        description: "Browse the client-side slash commands this sidebar adds",
         local: true,
-        run: () => {
-          const names = slashBuiltinsRef.current.map((b) => `/${b.name}`).join("  ");
-          setNotice(`Client-side commands: ${names}`, "ok");
-        },
+        run: () => setHelpOpen(true),
       },
     ],
     [
       newSession,
       activeId,
+      busy,
       sendMessage,
       undoLastTurn,
       redoRevert,
@@ -2477,19 +2729,16 @@ export function App() {
       cliUpdate?.installed,
       cliUpdate?.latest,
       conn,
+      refreshSessions,
+      forkActive,
+      copyTranscript,
+      openWorkingDiff,
       cfg?.ui.showReasoning,
       cfg?.ui.theme,
       updateSettings,
       cycleTheme,
     ],
   );
-
-  // `/help` lists whatever the builtin list currently holds, so it reads its own
-  // array through a ref rather than depending on itself.
-  const slashBuiltinsRef = useRef<SlashEntry[]>([]);
-  useEffect(() => {
-    slashBuiltinsRef.current = slashBuiltins;
-  }, [slashBuiltins]);
 
   const replyPermission = useCallback(
     async (
@@ -2761,6 +3010,8 @@ export function App() {
         onOpenSettings={() => void rpc.call("settings.open").catch(() => undefined)}
         onOpenThemes={() => setThemesOpen(true)}
         onOpenTimeline={() => setTimelineOpen(true)}
+        onOpenSideThreads={() => setSideThreadsOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
         onCompactSession={() => {
           if (activeId) {
             void rpc.call("session.compact", { sessionID: activeId }).catch(() => undefined);
@@ -2778,28 +3029,8 @@ export function App() {
             .call("config.open", { scope: "global" })
             .catch((e: unknown) => setNotice(`Couldn't open the config: ${errorMessage(e)}`));
         }}
-        onCopyTranscript={async () => {
-          const md = buildTranscript(messages);
-          try {
-            await rpc.call("transcript.copy", { markdown: md });
-          } catch {
-            /* clipboard unavailable */
-          }
-        }}
-        onFork={async () => {
-          if (!activeId) return;
-          const forked = await rpc
-            .call<SessionSummary>("session.fork", { sessionID: activeId })
-            .catch((e: unknown) => {
-              console.warn("[oc2] session.fork failed", e);
-              setNotice(`Couldn't fork session: ${e instanceof Error ? e.message : String(e)}`);
-              return undefined;
-            });
-          if (forked) {
-            await refreshSessions();
-            selectSession(forked.id);
-          }
-        }}
+        onCopyTranscript={copyTranscript}
+        onFork={forkActive}
         onRevertClear={async () => {
           await discardStagedRevert();
         }}
@@ -2809,6 +3040,34 @@ export function App() {
         <div className="notice-bar btw-pending" role="status">
           <span className="notice-text">/btw: {btwBusy}</span>
           <span className="notice-text btw-pending-note">asking the model</span>
+        </div>
+      )}
+
+      {sideMainId && activeId && (
+        <div className="notice-bar side-thread-bar" role="status">
+          <span className="notice-text">
+            Side thread of{" "}
+            <strong>
+              {sessions.find((s) => s.id === sideMainId)?.title?.trim() || "the main session"}
+            </strong>
+            . Replies here stay out of the main chat.
+          </span>
+          <button
+            type="button"
+            className="chip"
+            title="Leave this side thread and open the main session"
+            onClick={() => selectSession(sideMainId)}
+          >
+            back to main
+          </button>
+          <button
+            type="button"
+            className="chip"
+            title="List the side threads for this conversation"
+            onClick={() => setSideThreadsOpen(true)}
+          >
+            threads
+          </button>
         </div>
       )}
 
@@ -3079,6 +3338,25 @@ export function App() {
         )}
 
         {mcpOpen && <McpDrawer onClose={() => setMcpOpen(false)} refreshTick={ticks.mcp} />}
+
+        {helpOpen && <HelpDrawer entries={slashBuiltins} onClose={() => setHelpOpen(false)} />}
+
+        {sideThreadsOpen && (
+          <SideThreadsDrawer
+            sessionID={activeId}
+            mainSessionID={sideMainId}
+            onOpen={(id) => {
+              setSideThreadsOpen(false);
+              selectSession(id);
+            }}
+            onBackToMain={() => {
+              if (!sideMainId) return;
+              setSideThreadsOpen(false);
+              selectSession(sideMainId);
+            }}
+            onClose={() => setSideThreadsOpen(false)}
+          />
+        )}
 
         {savedPermsOpen && (
           <SavedPermissionsDrawer
@@ -3388,7 +3666,11 @@ export function App() {
       />
 
       {artifactsOpen && (
-        <ArtifactsDrawer directory={composerDirectory} onClose={() => setArtifactsOpen(false)} />
+        <ArtifactsDrawer
+          directory={composerDirectory}
+          refreshTick={ticks.artifacts}
+          onClose={() => setArtifactsOpen(false)}
+        />
       )}
       {assetsOpen && (
         <AssetsDrawer

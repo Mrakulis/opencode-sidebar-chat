@@ -31,6 +31,8 @@ describe("SchedulesDrawer edit", () => {
               id: "aut_1",
               name: "prompt auto",
               status: "active",
+              trigger: { type: "every", every: "1h" },
+              action: { type: "prompt", prompt: "review", to: { session: "ses_1" } },
               actionKind: "prompt",
             },
           ],
@@ -86,6 +88,8 @@ describe("SchedulesDrawer timeout edits", () => {
               id: "aut_code",
               name: "code auto",
               status: "active",
+              trigger: { type: "every", every: "1h" },
+              action: { type: "code", code: "1" },
               timeout: "1 minute",
               actionKind: "code",
             },
@@ -113,7 +117,73 @@ describe("SchedulesDrawer timeout edits", () => {
       await flush();
       const calls = callsFor(stub, "schedules.update");
       assert.equal(calls.length, 1);
-      assert.deepEqual(calls[0]?.params, { id: "aut_code", timeout: false });
+      assert.deepEqual(calls[0]?.params, {
+        id: "aut_code",
+        name: "code auto",
+        trigger: { type: "every", every: "1h" },
+        action: { type: "code", code: "1" },
+        timeout: false,
+      });
+    } finally {
+      mounted.unmount();
+      stub.restore();
+    }
+  });
+});
+
+describe("SchedulesDrawer create", () => {
+  it("creates a prompt automation in the active session", async (t) => {
+    const stub = stubRpc((method) => {
+      if (method === "schedules.list") return { available: true, kind: "automation", rows: [] };
+      if (method === "schedules.create") return { ok: true, id: "aut_new" };
+      return undefined;
+    }, t);
+    const mounted = render(
+      createElement(SchedulesDrawer, {
+        sessionID: "ses_1",
+        onClose: () => undefined,
+      }),
+    );
+    const setValue = async (
+      element: HTMLInputElement | HTMLTextAreaElement | null,
+      value: string,
+    ): Promise<void> => {
+      assert.ok(element, "expected the form field");
+      await act(async () => {
+        const proto = Object.getPrototypeOf(element) as object;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+        setter?.call(element, value);
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    try {
+      await flush();
+      await click(buttonByText(mounted.container, "new automation") ?? null);
+      await setValue(
+        mounted.container.querySelector(
+          '[aria-label="Automation name"]',
+        ) as HTMLInputElement | null,
+        "nightly review",
+      );
+      await setValue(
+        mounted.container.querySelector('[aria-label="Interval"]') as HTMLInputElement | null,
+        "30m",
+      );
+      await setValue(
+        mounted.container.querySelector('[aria-label="Prompt"]') as HTMLTextAreaElement | null,
+        "review the diff",
+      );
+      await click(buttonByText(mounted.container, "create") ?? null);
+      await flush();
+      const calls = callsFor(stub, "schedules.create");
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0]?.params, {
+        name: "nightly review",
+        trigger: { type: "every", every: "30m" },
+        action: { type: "prompt", prompt: "review the diff", to: { session: "ses_1" } },
+        sessionID: "ses_1",
+      });
+      assert.equal(callsFor(stub, "schedules.list").length, 2);
     } finally {
       mounted.unmount();
       stub.restore();

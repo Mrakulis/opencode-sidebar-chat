@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   filterVisibleModels,
   groupByProvider,
+  modelCapabilityTags,
   modelKey,
   toggleInList,
   toggleProviderModels,
@@ -131,6 +132,7 @@ export function ModelManager(props: Props) {
               const isHidden = props.hidden.includes(key);
               const isFav = props.favorites.includes(key);
               const isDefault = props.defaultKey === key;
+              const tags = modelCapabilityTags(m);
               return (
                 <div key={key} className={`model-row${isHidden ? " dim" : ""}`}>
                   <button
@@ -149,8 +151,10 @@ export function ModelManager(props: Props) {
                     <Icon name="star" />
                   </button>
                   <span className="model-name">{m.name}</span>
-                  <span className="model-meta">
-                    {m.context ? `${Math.round(m.context / 1000)}k` : ""}
+                  <span className="model-meta" title={[m.id, ...tags].join(" · ")}>
+                    {[m.context ? `${Math.round(m.context / 1000)}k` : "", ...tags]
+                      .filter((part) => part.length > 0)
+                      .join(" · ")}
                   </span>
                   <button
                     type="button"

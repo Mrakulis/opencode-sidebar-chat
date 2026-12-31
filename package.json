@@ -656,7 +656,7 @@
     "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node scripts/gen-third-party-notices.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/prune-vsix.mjs"
   },
   "dependencies": {
-    "@opencode/client": "2.1.4",
+    "@opencode/client": "2.7.0",
     "@opentunnel/client": "^0.4.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",

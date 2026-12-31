@@ -5,6 +5,8 @@ import { Drawer } from "./Drawer";
 interface Props {
   /** Workspace or session directory the artifact belongs to. */
   directory?: string;
+  /** Bumped by artifact.updated so the list stays current while open. */
+  refreshTick?: number;
   onClose(): void;
 }
 
@@ -27,7 +29,7 @@ interface ArtifactRow {
  * "open it in a browser" - the panel says which one it did instead of showing an
  * empty preview.
  */
-export function ArtifactsDrawer({ directory, onClose }: Props) {
+export function ArtifactsDrawer({ directory, refreshTick, onClose }: Props) {
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [available, setAvailable] = useState(true);
   const [busyId, setBusyId] = useState<string | undefined>(undefined);
@@ -49,7 +51,7 @@ export function ArtifactsDrawer({ directory, onClose }: Props) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshTick]);
 
   const act = async (row: ArtifactRow, action: "preview" | "browser"): Promise<void> => {
     setBusyId(row.id);

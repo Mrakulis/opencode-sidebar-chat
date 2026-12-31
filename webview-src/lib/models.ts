@@ -5,6 +5,52 @@ export interface PickerModel {
   providerID: string;
   name?: string;
   context?: number;
+  /** Variant ids (reasoning effort levels), stripped to ids by the host. */
+  variants?: Array<{ id: string }>;
+  capabilities?: {
+    tools?: boolean;
+    temperature?: boolean;
+    input?: string[];
+    output?: string[];
+  };
+  /** Release timestamp (epoch ms), when the catalog reports one. */
+  released?: number;
+  status?: string;
+}
+
+/**
+ * Short, display-only capability tags for a model row (read from the daemon's
+ * catalog: never credentials, since the host allowlists these fields). The
+ * composer's reasoning picker already consumes `variants`; this surfaces them
+ * in the model manager alongside tools, temperature, media input, status and
+ * release month so a model's differences are visible before switching.
+ */
+export function modelCapabilityTags(m: PickerModel): string[] {
+  const tags: string[] = [];
+  const variants = (m.variants ?? [])
+    .map((v) => (typeof v?.id === "string" ? v.id.trim() : ""))
+    .filter((id) => id.length > 0);
+  if (variants.length > 0) tags.push(`variants: ${variants.join(", ")}`);
+  const caps = m.capabilities;
+  if (caps?.tools === true) tags.push("tools");
+  if (caps?.temperature === true) tags.push("temperature");
+  const inputs = (caps?.input ?? [])
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => value.length > 0 && value !== "text");
+  if (inputs.length > 0) {
+    tags.push(inputs.map((value) => (value === "image" ? "vision" : value)).join("+"));
+  }
+  if (typeof m.status === "string" && m.status.length > 0 && m.status !== "active") {
+    tags.push(m.status);
+  }
+  if (typeof m.released === "number" && Number.isFinite(m.released) && m.released > 0) {
+    const date = new Date(m.released);
+    if (!Number.isNaN(date.getTime())) {
+      tags.push(`released ${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
+    }
+  }
+  return tags;
 }
 
 export function modelKey(m: Pick<PickerModel, "id" | "providerID">): string {

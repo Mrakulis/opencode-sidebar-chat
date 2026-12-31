@@ -15,6 +15,16 @@
 
 export type AutomationKind = "automation" | "schedule";
 
+/** The editable parts of a 2.3.1+ action, kept for the edit form. */
+export interface AutomationActionInfo {
+  type: "prompt" | "code" | "shell";
+  prompt?: string;
+  command?: string;
+  code?: string;
+  to?: unknown;
+  args?: unknown;
+}
+
 export interface AutomationRow {
   id: string;
   name?: string;
@@ -31,6 +41,10 @@ export interface AutomationRow {
   timeout?: string;
   /** Discriminant of `action` when it is one of the 2.3.1+ actions. */
   actionKind?: "prompt" | "code" | "shell";
+  /** The action's editable payload (2.6.0 edit form). */
+  action?: AutomationActionInfo;
+  /** Expiry timestamp (epoch ms) when the automation has one. */
+  expires?: number;
   running?: boolean;
   /** Which route family the daemon answered on, so copy can name its command. */
   kind: AutomationKind;
@@ -94,9 +108,18 @@ function mapRows(raw: unknown, kind: AutomationKind): AutomationRow[] {
     if (kind === "automation") {
       const timeout = text(row, "timeout");
       if (timeout) mapped.timeout = timeout;
+      const expires = count(row, "expires");
+      if (expires !== undefined) mapped.expires = expires;
       const action = asRow(row.action);
       if (action?.type === "prompt" || action?.type === "code" || action?.type === "shell") {
         mapped.actionKind = action.type;
+        const info: AutomationActionInfo = { type: action.type };
+        if (typeof action.prompt === "string") info.prompt = action.prompt;
+        if (typeof action.command === "string") info.command = action.command;
+        if (typeof action.code === "string") info.code = action.code;
+        if (action.to !== undefined) info.to = action.to;
+        if (action.args !== undefined) info.args = action.args;
+        mapped.action = info;
       }
     }
     if (row.running === true) mapped.running = true;

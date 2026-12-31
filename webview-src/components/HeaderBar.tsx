@@ -91,6 +91,10 @@ interface Props {
   onOpenThemes(): void;
   /** The conversation timeline, so it is not slash-command-only. */
   onOpenTimeline(): void;
+  /** Persistent side threads of the active session (OpenCode 2.7.0). */
+  onOpenSideThreads?(): void;
+  /** Browse the sidebar's client-side slash commands. */
+  onOpenHelp?(): void;
   /** Session actions that used to exist only as slash commands. */
   onCompactSession(): void;
   onRetryLastPrompt(): void;
@@ -330,6 +334,10 @@ export function HeaderBar(props: Props) {
                   disabled: !props.sessionId,
                   title: "Every turn in this conversation, with jump-to-turn and fork-from-here",
                 })}
+                {item("Side threads…", () => props.onOpenSideThreads?.(), {
+                  title:
+                    "Persistent follow-up conversations forked from this chat (/side starts one)",
+                })}
                 {item("Compact session", props.onCompactSession, {
                   disabled: !props.sessionId,
                   title: "Let the server summarize the conversation to free context",
@@ -423,6 +431,9 @@ export function HeaderBar(props: Props) {
                 })}
                 {item("VS Code settings", props.onOpenSettings, {
                   title: "Open this extension's settings in VS Code",
+                })}
+                {item("Slash commands…", () => props.onOpenHelp?.(), {
+                  title: "Browse the sidebar's client-side slash commands",
                 })}
                 {item("Reload configuration", props.onReloadConfig, {
                   title:

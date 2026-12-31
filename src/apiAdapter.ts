@@ -920,9 +920,52 @@ export function createApi({ getClient }: ApiAdapterDeps) {
             providerID: m.providerID,
             name: m.name,
             ...(m.family !== undefined ? { family: m.family } : {}),
-            ...(m.variants !== undefined ? { variants: m.variants } : {}),
+            // Variant ids only: the raw objects can carry headers/body/settings,
+            // which must never reach the webview (same rule as the row fields).
+            ...(Array.isArray(m.variants)
+              ? {
+                  variants: m.variants.flatMap((variant) =>
+                    typeof (variant as { id?: unknown })?.id === "string"
+                      ? [{ id: (variant as { id: string }).id }]
+                      : [],
+                  ),
+                }
+              : {}),
             ...(m.cost !== undefined ? { cost: m.cost } : {}),
             ...(m.type !== undefined ? { type: m.type } : {}),
+            // Capability summary for the model manager (display only).
+            ...(m.capabilities && typeof m.capabilities === "object"
+              ? {
+                  capabilities: {
+                    ...(typeof m.capabilities.tools === "boolean"
+                      ? { tools: m.capabilities.tools }
+                      : {}),
+                    ...(typeof m.capabilities.temperature === "boolean"
+                      ? { temperature: m.capabilities.temperature }
+                      : {}),
+                    ...(Array.isArray(m.capabilities.input)
+                      ? {
+                          input: m.capabilities.input.filter(
+                            (value): value is string => typeof value === "string",
+                          ),
+                        }
+                      : {}),
+                    ...(Array.isArray(m.capabilities.output)
+                      ? {
+                          output: m.capabilities.output.filter(
+                            (value): value is string => typeof value === "string",
+                          ),
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(typeof (m as { status?: unknown }).status === "string"
+              ? { status: (m as { status: string }).status }
+              : {}),
+            ...(typeof (m as { time?: { released?: unknown } }).time?.released === "number"
+              ? { released: (m as { time: { released: number } }).time.released }
+              : {}),
             enabled: m.enabled !== false,
             // normalize: downstream expects top-level `context` = limit.context
             context: m.limit?.context ?? 0,

@@ -547,6 +547,10 @@ export type RpcMethod =
   | "session.background"
   | "session.compact"
   | "btw.ask"
+  // side threads (OpenCode 2.7.0, `side_threads` flag): persistent follow-ups
+  | "side.list"
+  | "side.create"
+  | "side.metadata"
   // pickers
   | "models.list"
   | "models.default"
@@ -652,6 +656,7 @@ export type RpcMethod =
   | "jobs.list"
   | "jobs.cancel"
   | "schedules.list"
+  | "schedules.create"
   | "schedules.set"
   | "schedules.remove"
   | "schedules.run"

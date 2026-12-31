@@ -88,6 +88,37 @@ export function isTextPreviewable(name: string, mime?: string): boolean {
 }
 
 /**
+ * The hash of a daemon media reference (`/api/experimental/media/{hash}`, 2.2.0,
+ * opt-in `experimental.media_blob`) or undefined for any other URI. A tool's
+ * `file` content can hand the webview one of these instead of a data URL or a
+ * host path; the webview has no daemon auth, so the host resolves it by fetching
+ * the bytes itself and inlining them like any other local attachment.
+ */
+export function mediaHashFromUri(uri: string): string | undefined {
+  if (typeof uri !== "string") return undefined;
+  const raw = uri.trim();
+  if (!raw) return undefined;
+  let pathname = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      pathname = new URL(raw).pathname;
+    } catch {
+      return undefined;
+    }
+  }
+  const prefix = "/api/experimental/media/";
+  const at = pathname.indexOf(prefix);
+  if (at < 0) return undefined;
+  const rest = (pathname.slice(at + prefix.length).split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "");
+  if (!rest || rest.includes("/")) return undefined;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
+
+/**
  * Decide how to preview a file before reading it. `size` comes from stat, so a
  * huge image is rejected without ever being read into memory.
  */

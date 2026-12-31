@@ -22,6 +22,7 @@ export type UiAction =
   | "shells" // shell panel tick (server-owned commands)
   | "terminal" // terminal panel tick (pty lifecycle)
   | "assets" // session asset index tick
+  | "artifacts" // published artifacts tick
   | "commands"; // slash-catalog reload
 
 const TABLE: Record<string, UiAction[]> = {
@@ -41,6 +42,7 @@ const TABLE: Record<string, UiAction[]> = {
   // streaming (deltas are handled by the accumulator, not refetches)
   "session.step.started": [],
   "session.step.streamed": [], // beta-18314 granular step stream
+  "session.step.first-token": [], // first-token milestone; text deltas carry the content
   "session.step.ended": ["messages"],
   "session.step.failed": ["messages"],
   "session.text.started": ["messages"],
@@ -56,6 +58,7 @@ const TABLE: Record<string, UiAction[]> = {
   "session.tool.progress": [],
   "session.tool.success": ["messages"],
   "session.tool.failed": ["messages"],
+  "session.tool.durable": ["messages"], // 2.7 durable tool record update
 
   // session metadata
   "session.created": ["sessions"],
@@ -149,6 +152,17 @@ const TABLE: Record<string, UiAction[]> = {
   "project.updated": ["sessions"],
   "persistent-pty.added": [],
   "persistent-pty.removed": [],
+  "persistent-pty.updated": [],
+  // 2.6/2.7 additions: background jobs, push devices, artifacts, MCP events
+  // and space sync. Jobs and artifacts have live drawers; the rest have no
+  // surface here (push devices are the phone's, space sync is the machine API).
+  "experimental.job.updated": ["shells"],
+  "experimental.push.updated": [],
+  "artifact.updated": ["artifacts"],
+  "experimental.mcp.event": ["mcp"],
+  "experimental.space.resync": [],
+  "experimental.space.updated": [],
+  "experimental.space.deleted": [],
   // standalone pty/shell terminal surfaces (TUI terminal) — no-op until we
   // add a terminal UI; routed so the drift table stays exhaustive.
   "pty.created": ["terminal"],
