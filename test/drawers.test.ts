@@ -26,6 +26,10 @@ describe("DRAWER_IDS", () => {
     assert.equal(isDrawerId("assets"), true);
     assert.equal(isDrawerId("speech"), true);
   });
+
+  it("no longer opens the removed environment-secrets drawer", () => {
+    assert.equal(isDrawerId("secrets"), false);
+  });
 });
 
 describe("isDrawerId", () => {

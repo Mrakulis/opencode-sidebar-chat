@@ -98,7 +98,6 @@ import { SpeechDrawer } from "./components/SpeechDrawer";
 import { audioDataUrl } from "./lib/speech";
 import { SchedulesDrawer } from "./components/SchedulesDrawer";
 import { SkillsDrawer } from "./components/SkillsDrawer";
-import { SecretsDrawer } from "./components/SecretsDrawer";
 import { childrenOf, isSubagentActive } from "./lib/subagents";
 
 type Conn = "connected" | "connecting" | "error";
@@ -385,7 +384,6 @@ export function App() {
   const environmentOpen = activeDrawer === "environment";
   const companionOpen = activeDrawer === "companion";
   const skillsOpen = activeDrawer === "skills";
-  const secretsOpen = activeDrawer === "secrets";
   const setManagerOpen = drawerSetter("models", setActiveDrawer);
   const setTimelineOpen = drawerSetter("timeline", setActiveDrawer);
   const setThemesOpen = drawerSetter("themes", setActiveDrawer);
@@ -407,7 +405,6 @@ export function App() {
   const setEnvironmentOpen = drawerSetter("environment", setActiveDrawer);
   const setCompanionOpen = drawerSetter("companion", setActiveDrawer);
   const setSkillsOpen = drawerSetter("skills", setActiveDrawer);
-  const setSecretsOpen = drawerSetter("secrets", setActiveDrawer);
   /** Subagent runs (child sessions) of the active session in its folder. */
   const childSubs = useMemo(() => {
     const children = childrenOf(sessions, activeId);
@@ -806,13 +803,6 @@ export function App() {
    * switched the model on a different session.
    */
   const retryLastRef = useRef<(() => Promise<void>) | null>(null);
-
-  /**
-   * Sessions whose next finished run was asked for by voice, so its reply is
-   * the one a live call should say. Only these runs are spoken: a typed prompt
-   * in the same session must never be read aloud.
-   */
-  const voiceReplyRef = useRef<Set<string>>(new Set());
 
   /** Payload of the most recent failed send (transport/API), keyed by session —
    *  Retry uses this instead of history, because a failed first prompt leaves no
@@ -1610,16 +1600,6 @@ export function App() {
             ) {
               setBusySessions((b) => ({ ...b, [sid]: false }));
               setRetryInfo(undefined);
-              // The answer to a spoken request: let the live call say it. The
-              // host decides whether a call is actually running (and refuses on
-              // daemons older than the route), so this stays one ask, and every
-              // other ending clears the mark: a failed or interrupted run has
-              // nothing to read aloud, and must not speak a later turn's text.
-              if (sid && evt.type === "session.idle" && voiceReplyRef.current.delete(sid)) {
-                void rpc.call("voice.speakReply", { sessionID: sid }).catch(() => undefined);
-              } else if (sid) {
-                voiceReplyRef.current.delete(sid);
-              }
               if (evt.type === "session.execution.failed") {
                 setRetryPending(true);
                 // P0: failures were previously invisible (message "vanished").
@@ -2138,10 +2118,6 @@ export function App() {
         return;
       }
       await sendMessage(text);
-      // Mark this session's run as the one the call is waiting to hear. Set
-      // after the send: `sendMessage` may create the session first.
-      const sid = activeIdRef.current;
-      if (sid) voiceReplyRef.current.add(sid);
     },
     [sendMessage, sessions.length],
   );
@@ -2781,7 +2757,6 @@ export function App() {
         onOpenArtifacts={() => setArtifactsOpen(true)}
         onOpenAssets={() => setAssetsOpen(true)}
         onOpenSkills={() => setSkillsOpen(true)}
-        onOpenSecrets={() => setSecretsOpen(true)}
         onOpenSpeech={() => setSpeechOpen(true)}
         onOpenSettings={() => void rpc.call("settings.open").catch(() => undefined)}
         onOpenThemes={() => setThemesOpen(true)}
@@ -3428,9 +3403,6 @@ export function App() {
       )}
       {skillsOpen && (
         <SkillsDrawer directory={composerDirectory} onClose={() => setSkillsOpen(false)} />
-      )}
-      {secretsOpen && (
-        <SecretsDrawer directory={composerDirectory} onClose={() => setSecretsOpen(false)} />
       )}
       {plansOpen && (
         <PlansDrawer

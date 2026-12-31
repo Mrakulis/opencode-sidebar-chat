@@ -27,7 +27,6 @@ import { automationRows, scheduleRows } from "./automationRows";
 import { automationUpdateFailure, buildAutomationUpdate } from "./automationUpdate";
 import { readProviderDiscovery, validateDiscoveryInput } from "./providerDiscovery";
 import { normalizeContextUsage } from "./contextUsage";
-import { secretRows } from "./secretRows";
 import {
   assetCacheDir,
   normalizeSessionAssets,
@@ -56,13 +55,7 @@ import { isSettingKey, validateSettingValue } from "./protocol";
 import { copyableSelection } from "./selectionText";
 import { prefixedApiUrl } from "./serviceCompat";
 import type { VcsFileChange } from "./protocol";
-import type {
-  InboxMention,
-  InboxReplaceInput,
-  RpcMethod,
-  RpcRequest,
-  VoiceSpeakResult,
-} from "./protocol";
+import type { InboxMention, InboxReplaceInput, RpcMethod, RpcRequest } from "./protocol";
 import {
   MOBILE_APP_RELEASE,
   shouldNotifyMobileRelease,
@@ -1277,70 +1270,6 @@ export function createRpcDispatcher(
         "POST",
         `/api/experimental/job/${encodeURIComponent(id)}/cancel`,
       );
-      return { ok: res !== undefined };
-    },
-    /**
-     * Environment secrets (2.5.1, behind `experimental.env_secrets`): named
-     * values the daemon injects into tool environments, by global/project
-     * scope. The flag-off answer is a 403, so `available: false` is how that
-     * renders, never an empty list. Values move host -> daemon only: the
-     * list answers summaries through `secretRows`, which cannot carry a
-     * value, and a set answers its summary the same way.
-     */
-    "secrets.list": async (p) => {
-      const query = new URLSearchParams();
-      const scope = optStr(p, "scope");
-      if (scope) query.set("scope", scope);
-      const projectID = optStr(p, "projectID");
-      if (projectID) query.set("projectID", projectID);
-      const raw = await daemonCall(
-        "GET",
-        `/api/experimental/secret${query.size > 0 ? `?${query.toString()}` : ""}`,
-      );
-      if (raw === undefined) return { available: false, rows: [] };
-      return { available: true, rows: secretRows(raw) };
-    },
-    "secrets.set": async (p) => {
-      const name = str(p, "name");
-      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name) || name.length > 128) {
-        throw new Error("rpc: secret name must be a plain environment variable name");
-      }
-      const value = str(p, "value");
-      const scope = optStr(p, "scope") === "project" ? "project" : "global";
-      let projectID = optStr(p, "projectID");
-      if (scope === "project" && !projectID) {
-        const current = await api.projectCurrent(optStr(p, "directory")).catch(() => undefined);
-        const id = current?.id;
-        projectID = typeof id === "string" && id.length > 0 ? id : undefined;
-      }
-      if (scope === "project" && !projectID) {
-        throw new Error("rpc: a project secret needs a project; open a workspace folder first");
-      }
-      const raw = await daemonCall("PUT", "/api/experimental/secret", {
-        name,
-        value,
-        scope,
-        ...(projectID ? { projectID } : {}),
-      });
-      if (raw === undefined) return { ok: false };
-      const summary =
-        raw && typeof raw === "object" && "data" in (raw as Record<string, unknown>)
-          ? (raw as Record<string, unknown>).data
-          : raw;
-      return { ok: true, row: secretRows([summary])[0] ?? null };
-    },
-    "secrets.remove": async (p) => {
-      const name = str(p, "name");
-      const scope = optStr(p, "scope") === "project" ? "project" : "global";
-      let projectID = optStr(p, "projectID");
-      if (scope === "project" && !projectID) {
-        const current = await api.projectCurrent(optStr(p, "directory")).catch(() => undefined);
-        const id = current?.id;
-        projectID = typeof id === "string" && id.length > 0 ? id : undefined;
-      }
-      const query = new URLSearchParams({ name, scope });
-      if (projectID) query.set("projectID", projectID);
-      const res = await daemonCall("DELETE", `/api/experimental/secret?${query.toString()}`);
       return { ok: res !== undefined };
     },
     // Fresh install: the sidebar's Install button. Same fire-and-forget shape.
@@ -2671,22 +2600,6 @@ export function createRpcDispatcher(
         };
       }
       return voice.dictate({ model: { providerID: model.providerID, id: model.id } });
-    },
-    "voice.speakReply": async (p): Promise<VoiceSpeakResult> => {
-      const sessionID = str(p, "sessionID");
-      if (!voice.watching) return { spoken: false, reason: "no live call" };
-      const messages = await api.messages(sessionID);
-      const text = lastAssistantText(messages);
-      if (!text) return { spoken: false, reason: "the reply had no text" };
-      try {
-        await api.voiceInstructions(sessionID, text);
-        return { spoken: true };
-      } catch (error) {
-        // A daemon older than 2.1.3 answers 404 for the route. The call simply
-        // stays silent, which is the same thing the user sees today.
-        log.debug(`voice: instructions failed (${describeError(error)})`);
-        return { spoken: false, reason: describeError(error) };
-      }
     },
   };
 

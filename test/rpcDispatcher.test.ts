@@ -3,6 +3,7 @@ import { before, describe, it } from "node:test";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { canonicalizeDirectory } from "../src/directory";
+import type { RpcMethod } from "../src/protocol";
 
 /**
  * Dispatcher-level tests for the host RPC surface that the webview and the
@@ -208,6 +209,15 @@ describe("rpc dispatcher", () => {
     });
     assert.equal(refused.ok, false);
     assert.match(refused.error ?? "", /plan\.save path escapes workspace/);
+  });
+
+  it("does not dispatch the removed secret and voice-instructions RPCs", async () => {
+    const { dispatcher } = setup();
+    for (const method of ["secrets.list", "secrets.set", "secrets.remove", "voice.speakReply"]) {
+      const result = await dispatcher.handle({ type: "rpc", id: 1, method: method as RpcMethod });
+      assert.equal(result.ok, false, method);
+      assert.match(result.error ?? "", /Unknown rpc method/, method);
+    }
   });
 
   it("canonicalizes the directory on session.move", async () => {

@@ -660,10 +660,6 @@ export type RpcMethod =
   | "session.context"
   // one skill file by relative path (2.4.2, raw)
   | "skills.file"
-  // environment secrets (2.5.1, raw; values never cross this bridge)
-  | "secrets.list"
-  | "secrets.set"
-  | "secrets.remove"
   // top-level daemon compaction config (no write route; global file merge)
   | "config.compaction"
   | "config.compaction.set"
@@ -737,19 +733,10 @@ export type RpcMethod =
   | "voice.open"
   // stop watching a voice/dictation page (e.g. a dead tab)
   | "voice.cancel"
-  // say the answered reply of a spoken request in the live call
-  | "voice.speakReply"
   // speech/transcription (2.6.0)
   | "speech.catalog"
   | "speech.speak"
   | "speech.dictate";
-
-/**
- * What `voice.speakReply` answers. `spoken: false` is not an error: it is the
- * normal outcome when the call has already ended, or when the run produced no
- * text worth reading aloud.
- */
-export type VoiceSpeakResult = { spoken: boolean; reason?: string };
 
 /**
  * What `voice.open` answers. Never carries the page URL or its token: both are

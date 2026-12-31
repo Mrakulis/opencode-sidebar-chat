@@ -73,8 +73,6 @@ interface Props {
   onOpenAssets?(): void;
   /** The daemon's skill catalog, with one skill file readable at a time. */
   onOpenSkills?(): void;
-  /** Daemon environment secrets, names and scopes only. */
-  onOpenSecrets?(): void;
   /** Read aloud and browser dictation over the daemon's 2.6 speech models. */
   onOpenSpeech?(): void;
   onOpenSavedPermissions(): void;
@@ -416,9 +414,6 @@ export function HeaderBar(props: Props) {
                 {item("Models…", props.onOpenManager)}
                 {item("Providers…", props.onOpenProviders)}
                 {item("MCP servers…", props.onOpenMcp)}
-                {item("Environment secrets…", () => props.onOpenSecrets?.(), {
-                  title: "Named daemon secrets by scope; values are never shown",
-                })}
                 {item("Speech…", () => props.onOpenSpeech?.(), {
                   title: "Read replies aloud or dictate into the composer with 2.6 speech models",
                 })}

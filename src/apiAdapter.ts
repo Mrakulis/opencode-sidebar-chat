@@ -1239,17 +1239,6 @@ export function createApi({ getClient }: ApiAdapterDeps) {
       return res as Record<string, unknown>;
     },
 
-    // -- voice ------------------------------------------------------------------
-    /**
-     * Say something in a running voice call (`POST
-     * /api/experimental/voice/session/{sessionID}/instructions`, 2.1.3+). The
-     * daemon injects the text into the live provider session; nothing here
-     * touches the browser page, which is why the extension can do this without
-     * holding the page's token. Older daemons answer 404.
-     */
-    voiceInstructions: (sessionID: string, instructions: string): Promise<void> =>
-      getClient().voice.instructions({ sessionID, instructions }),
-
     // -- session environment ---------------------------------------------------
     /** Replace the session's environment variables (server-side `env` for tools). */
     sessionEnvironment: (sessionID: string, variables: Record<string, string>): Promise<void> =>

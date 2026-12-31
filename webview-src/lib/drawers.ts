@@ -29,7 +29,6 @@ export const DRAWER_IDS = [
   "environment",
   "companion",
   "skills",
-  "secrets",
   "assets",
   "speech",
 ] as const;

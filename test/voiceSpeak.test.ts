@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { OpenCodeClient } from "@opencode/client";
-import { createApi } from "../src/apiAdapter";
 import { VOICE_REPLY_LIMIT, lastAssistantText, speakableText } from "../src/voiceSpeak";
 
 /**
@@ -83,18 +81,4 @@ test("the default cap is applied through lastAssistantText", () => {
   const spoken = lastAssistantText([assistant(text(reply))]);
   assert.ok(spoken);
   assert.equal(spoken.length <= VOICE_REPLY_LIMIT + 4, true);
-});
-
-test("voice instructions reach the daemon with the session and the text", async () => {
-  const calls: unknown[] = [];
-  const client = {
-    voice: {
-      instructions: async (input: unknown) => {
-        calls.push(input);
-      },
-    },
-  };
-  const api = createApi({ getClient: () => client as unknown as OpenCodeClient });
-  await api.voiceInstructions("ses_1", "The tests passed.");
-  assert.deepEqual(calls, [{ sessionID: "ses_1", instructions: "The tests passed." }]);
 });
