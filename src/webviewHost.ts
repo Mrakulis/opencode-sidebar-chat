@@ -25,6 +25,13 @@ import type { PtyBridge } from "./ptyBridge";
  */
 export abstract class WebviewHost {
   protected disposables: vscode.Disposable[] = [];
+  /**
+   * Whether disposing this webview also ends an in-flight voice call. True for
+   * the sidebar and the ejects panel (closing the surface you started the call
+   * from cancels it); side-thread tabs opt out so closing one never hangs up a
+   * call running in the sidebar.
+   */
+  protected cancelsVoiceOnDispose = true;
 
   constructor(
     protected readonly extensionUri: vscode.Uri,
@@ -272,7 +279,9 @@ export abstract class WebviewHost {
     // A disposed webview cannot tell about its browser voice page any more;
     // stop watching so the next voice/dictation call is not refused for up to
     // 90 minutes by a dead page.
-    this.disposables.push({ dispose: () => void this.rpc.voice.cancel() });
+    if (this.cancelsVoiceOnDispose) {
+      this.disposables.push({ dispose: () => void this.rpc.voice.cancel() });
+    }
 
     // Immediate push + delayed safety net — the webview JS may not have
     // registered its message listener yet when setup runs, especially during

@@ -4523,31 +4523,140 @@ so it needs a real textarea. */
   background: color-mix(in srgb, var(--oc2-success) 14%, transparent);
 }
 
-/* `/btw` side question: a pending bar while it runs,
-and the modal answer. */
-.notice-bar.btw-pending {
-  background: color-mix(in srgb, var(--oc2-accent) 12%, transparent);
+/* `/btw` side-question editor tab (webview-src/btw.tsx) */
+.btw-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--oc2-bg);
+  color: var(--oc2-fg);
 }
-.notice-bar.btw-pending .btw-pending-note {
-  flex: 0 0 auto;
-  color: var(--oc2-fg-muted);
-}
-.btw-question {
-  padding: var(--oc2-space-2) var(--oc2-space-3);
+.btw-panel-head {
+  flex: none;
+  padding: var(--oc2-space-4) var(--oc2-space-5) var(--oc2-space-3);
   border-bottom: 1px solid var(--oc2-border);
+  background: var(--oc2-bg-surface);
+}
+.btw-panel-eyebrow {
+  font-size: var(--oc2-font-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--oc2-fg-muted);
+  margin-bottom: var(--oc2-space-1);
+}
+.btw-panel-head h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+  color: var(--oc2-fg-title);
+}
+.btw-panel-sub {
+  margin: var(--oc2-space-1) 0 0;
+  color: var(--oc2-fg-muted);
+  font-size: var(--oc2-font-meta);
+}
+.btw-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--oc2-space-4) var(--oc2-space-5);
+}
+.btw-panel-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--oc2-space-3);
+}
+.btw-card {
+  border: 1px solid var(--oc2-border);
+  border-radius: var(--oc2-radius-lg);
+  background: var(--oc2-bg-surface);
+  overflow: hidden;
+}
+.btw-card-q {
+  padding: var(--oc2-space-3);
+  border-bottom: 1px solid var(--oc2-border);
+  background: var(--oc2-bg-input);
+}
+.btw-q-label {
+  display: block;
+  font-size: var(--oc2-font-micro);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--oc2-fg-muted);
+  margin-bottom: 2px;
+}
+.btw-q-text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--oc2-fg);
 }
-.btw-answer {
+.btw-card-a {
   padding: var(--oc2-space-3);
 }
-.btw-error {
-  padding: var(--oc2-space-3);
+.btw-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--oc2-space-2);
+  color: var(--oc2-fg-muted);
+}
+.btw-panel-error {
   color: var(--oc2-error);
+  overflow-wrap: anywhere;
 }
 .btw-empty {
-  padding: var(--oc2-space-3);
   color: var(--oc2-fg-muted);
+}
+.btw-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--oc2-space-2);
+  margin-top: var(--oc2-space-3);
+}
+.btw-panel-form {
+  flex: none;
+  border-top: 1px solid var(--oc2-border);
+  padding: var(--oc2-space-3) var(--oc2-space-5);
+  background: var(--oc2-bg-surface);
+}
+.btw-panel-form-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--oc2-space-2);
+}
+.btw-panel-form label {
+  font-size: var(--oc2-font-meta);
+  color: var(--oc2-fg-muted);
+}
+.btw-panel-form-row {
+  display: flex;
+  gap: var(--oc2-space-2);
+  align-items: flex-end;
+}
+.btw-panel-form textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 58px;
+  resize: vertical;
+  padding: var(--oc2-space-2);
+  border: 1px solid var(--oc2-border-strong);
+  border-radius: var(--oc2-radius);
+  background: var(--oc2-bg-input);
+  color: var(--oc2-fg);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: var(--oc2-line-height);
+}
+.btw-panel-form textarea:focus {
+  outline: 2px solid var(--oc2-accent);
+  outline-offset: 1px;
 }
 
 /* ---------- CLI currency (header pill; the pill is the whole surface) ---------- */

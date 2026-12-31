@@ -547,9 +547,13 @@ export type RpcMethod =
   | "session.background"
   | "session.compact"
   | "btw.ask"
+  // editor-tab surfaces: side questions and side threads open as full VS Code tabs
+  | "btw.open"
+  | "side.open"
+  | "panel.openSideThread"
+  | "panel.focusMain"
   // side threads (OpenCode 2.7.0, `side_threads` flag): persistent follow-ups
   | "side.list"
-  | "side.create"
   | "side.metadata"
   // pickers
   | "models.list"

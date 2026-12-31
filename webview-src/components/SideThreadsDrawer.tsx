@@ -7,7 +7,7 @@ interface Props {
   sessionID?: string;
   /** Set when the active session is itself a side thread; lists its main's threads. */
   mainSessionID?: string;
-  onOpen(id: string): void;
+  onOpen(id: string, title?: string): void;
   onBackToMain(): void;
   onClose(): void;
 }
@@ -143,7 +143,12 @@ export function SideThreadsDrawer({
             {when(row.updated ?? row.created) ? ` · ${when(row.updated ?? row.created)}` : ""}
           </div>
           <div className="settings-actions">
-            <button type="button" className="chip" onClick={() => onOpen(row.id)}>
+            <button
+              type="button"
+              className="chip"
+              title="Open this side thread in its own editor tab"
+              onClick={() => onOpen(row.id, row.title)}
+            >
               open
             </button>
           </div>

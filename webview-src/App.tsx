@@ -86,7 +86,6 @@ import { EnvironmentDrawer } from "./components/EnvironmentDrawer";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { CompanionDrawer } from "./components/CompanionDrawer";
 import { Composer } from "./components/Composer";
-import { BtwDialog } from "./components/BtwDialog";
 import { StatusStrip } from "./components/StatusStrip";
 import { TodoStrip } from "./components/TodoStrip";
 import { ConnectionGate, NoSessionsState } from "./components/ConnectionStates";
@@ -689,12 +688,6 @@ export function App() {
   const setNotice = useCallback((value: string | null, tone: "ok" | "error" = "error") => {
     setNoticeState(value === null ? null : { text: value, tone });
   }, []);
-  /** `/btw` side question: the question while it is running (drives the pending
-   *  bar) and the finished result (drives the modal). Kept out of the feed on
-   *  purpose: `session.generate` never mutates the session. */
-  const [btwBusy, setBtwBusy] = useState<string | null>(null);
-  const [btw, setBtw] = useState<{ question: string; answer: string; error?: string } | null>(null);
-  const btwBusyRef = useRef(false);
   /** CLI currency, pushed by the host; drives the header pill (the only surface). */
   const { cliUpdate, setCliUpdate, applyCliUpdate, installCli, openInstallGuide } =
     useCliUpdate(setNotice);
@@ -1216,6 +1209,26 @@ export function App() {
       }
     },
     [refreshMessages, refreshQueued],
+  );
+
+  /**
+   * Ask the host to focus the main conversation in the sidebar. Inside a side
+   * thread editor tab this leaves the tab open but brings the sidebar forward;
+   * in the sidebar itself it selects the main session as before. Falls back to
+   * an in-webview selection when the host cannot focus it.
+   */
+  const focusMainSession = useCallback(
+    async (sessionID: string) => {
+      try {
+        const res = await rpc.call<{ ok?: boolean; message?: string }>("panel.focusMain", {
+          sessionID,
+        });
+        if (res?.ok === false) selectSession(sessionID);
+      } catch {
+        selectSession(sessionID);
+      }
+    },
+    [selectSession],
   );
 
   /** Re-fetch pending agent form requests (all sessions; UI filters by visibility). */
@@ -1996,31 +2009,21 @@ export function App() {
         }
         setNotice(null);
         try {
+          // The host creates the thread and opens it in its own editor tab, so
+          // this chat stays on its current conversation and stays usable.
           const res = await rpc.call<{
             ok?: boolean;
-            thread?: { id: string; title?: string };
+            opened?: boolean;
             message?: string;
-          }>("side.create", { sessionID: from, question: sideCommand.question });
-          if (!res?.ok || !res.thread?.id) {
+          }>("side.open", { sessionID: from, question: sideCommand.question });
+          if (!res?.ok) {
             setNotice(res?.message ?? "Could not start a side thread.");
             return;
           }
-          const thread = res.thread;
-          await refreshSessions();
-          const now = Date.now();
-          const fallback: SessionSummary = {
-            id: thread.id,
-            ...(thread.title ? { title: thread.title } : {}),
-            cost: 0,
-            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            time: { created: now, updated: now },
-            location: { directory: composerDirectoryRef.current ?? "" },
-          };
-          setSessions((prev) =>
-            prev.some((s) => s.id === thread.id) ? prev : [fallback, ...prev],
-          );
-          setSideMainId(from);
-          selectSession(thread.id);
+          if (res.opened === false) {
+            setNotice(res.message ?? "The side thread was created, but its tab could not open.");
+          }
+          void refreshSessions();
         } catch (e) {
           setNotice(`Couldn't start a side thread: ${errorMessage(e)}`);
         }
@@ -2062,36 +2065,24 @@ export function App() {
       // a const so the awaits below cannot lose the narrowing.
       const sessionID = targetId;
       // `/btw <question>`: a client-side builtin over `session.generate`. The
-      // server answers from the session's existing context without persisting
-      // anything, so the reply opens in a modal and the feed stays untouched.
+      // host opens a dedicated editor-tab panel, so the answer never overlays
+      // this chat or mutates its transcript, and the composer is free at once.
       if (isBtwCommand(text)) {
         const btwCommand = parseBtwCommand(text);
         if (!btwCommand) {
           setNotice("Add a question after /btw, for example: /btw why did step 2 fail?");
           return;
         }
-        if (btwBusyRef.current) {
-          setNotice("A /btw question is already running.");
-          return;
-        }
-        btwBusyRef.current = true;
-        setBtwBusy(btwCommand.question);
-        setBtw(null);
         try {
-          const res = await rpc.call<{ text: string }>("btw.ask", {
+          const res = await rpc.call<{ ok?: boolean; message?: string }>("btw.open", {
             sessionID,
             question: btwCommand.question,
           });
-          setBtw({ question: btwCommand.question, answer: res?.text ?? "" });
+          if (res?.ok === false) {
+            setNotice(res.message ?? "Couldn't open the side question tab.");
+          }
         } catch (e) {
-          setBtw({
-            question: btwCommand.question,
-            answer: "",
-            error: e instanceof Error ? e.message : String(e),
-          });
-        } finally {
-          btwBusyRef.current = false;
-          setBtwBusy(null);
+          setNotice(`Couldn't open the side question tab: ${errorMessage(e)}`);
         }
         return;
       }
@@ -2564,7 +2555,7 @@ export function App() {
       {
         kind: "command",
         name: "btw",
-        description: "Ask a one-shot side question (answer is not added to the conversation)",
+        description: "Ask a one-shot side question in an editor tab (not added to the chat)",
         local: true,
         run: () => setComposerPrefill({ text: "/btw " }),
         // Same for `/btw why?`: the send path parses the question and asks.
@@ -2573,7 +2564,7 @@ export function App() {
       {
         kind: "command",
         name: "side",
-        description: "Start a persistent side thread from this chat (e.g. /side why?)",
+        description: "Open a persistent side thread in its own editor tab (e.g. /side why?)",
         local: true,
         run: () => setComposerPrefill({ text: "/side " }),
         // Same for `/side why?`: the send path creates the thread and opens it.
@@ -3036,13 +3027,6 @@ export function App() {
         }}
       />
 
-      {btwBusy && (
-        <div className="notice-bar btw-pending" role="status">
-          <span className="notice-text">/btw: {btwBusy}</span>
-          <span className="notice-text btw-pending-note">asking the model</span>
-        </div>
-      )}
-
       {sideMainId && activeId && (
         <div className="notice-bar side-thread-bar" role="status">
           <span className="notice-text">
@@ -3055,8 +3039,8 @@ export function App() {
           <button
             type="button"
             className="chip"
-            title="Leave this side thread and open the main session"
-            onClick={() => selectSession(sideMainId)}
+            title="Focus the main session in the sidebar"
+            onClick={() => void focusMainSession(sideMainId)}
           >
             back to main
           </button>
@@ -3094,8 +3078,8 @@ export function App() {
       {/* Once-off closed-beta notice for "Remind me" opt-ins (see the hook).
           It yields to anything more urgent: the header pill opens the same
           drawer, so a second bar should never push the transcript down while a
-          notice or a running /btw is already on screen. */}
-      {showBetaBar && !notice && !btwBusy && (
+          notice is already on screen. */}
+      {showBetaBar && !notice && (
         <div className="notice-bar mobile-beta" role="status">
           <span className="notice-text">
             {MOBILE_APP.name} is in closed beta on Android phones and tablets.
@@ -3317,18 +3301,6 @@ export function App() {
           />
         )}
 
-        {btw && (
-          <BtwDialog
-            question={btw.question}
-            answer={btw.answer}
-            {...(btw.error ? { error: btw.error } : {})}
-            onCopy={() => {
-              void rpc.call("transcript.copy", { markdown: btw.answer }).catch(() => undefined);
-            }}
-            onClose={() => setBtw(null)}
-          />
-        )}
-
         {providersOpen && (
           <ProvidersDrawer
             onClose={() => setProvidersOpen(false)}
@@ -3345,14 +3317,28 @@ export function App() {
           <SideThreadsDrawer
             sessionID={activeId}
             mainSessionID={sideMainId}
-            onOpen={(id) => {
+            onOpen={(id, title) => {
+              // Close the drawer first so a failure notice is not hidden behind
+              // its overlay; opening the tab takes focus out of the sidebar.
               setSideThreadsOpen(false);
-              selectSession(id);
+              void rpc
+                .call<{ ok?: boolean; message?: string }>("panel.openSideThread", {
+                  sessionID: id,
+                  ...(title ? { title } : {}),
+                })
+                .then((res) => {
+                  if (res?.ok === false) {
+                    setNotice(res.message ?? "Couldn't open that side thread in a tab.");
+                  }
+                })
+                .catch((e: unknown) =>
+                  setNotice(`Couldn't open that side thread in a tab: ${errorMessage(e)}`),
+                );
             }}
             onBackToMain={() => {
               if (!sideMainId) return;
               setSideThreadsOpen(false);
-              selectSession(sideMainId);
+              void focusMainSession(sideMainId);
             }}
             onClose={() => setSideThreadsOpen(false)}
           />

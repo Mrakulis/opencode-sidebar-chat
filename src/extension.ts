@@ -19,6 +19,7 @@ import { NotificationService } from "./notifications";
 import { createRpcDispatcher, maybeNotifyMobileRelease, pruneAttachmentTemp } from "./rpc";
 import { SidebarProvider, SIDEBAR_VIEW_ID } from "./sidebarProvider";
 import { PanelProvider } from "./panelProvider";
+import { AuxPanelManager, type AuxPanelHandles } from "./auxPanels";
 
 /**
  * Settings reconciled by `syncExtensionServer()` (the extension-owned listener).
@@ -123,6 +124,23 @@ export function activate(context: vscode.ExtensionContext): void {
     // the installer's binary from opencode.ai, an npm-owned one through npm.
     repairCli: (cli, target) => repairCliForUpdate(log, cli, target),
   });
+  /**
+   * Editor-tab surfaces are created after the dispatcher (their webviews call
+   * back into it), so the handlers reach the manager through this late-bound
+   * reference instead of a circular constructor.
+   */
+  let auxPanelsRef: AuxPanelManager | undefined;
+  const auxHandles: AuxPanelHandles = {
+    openBtw: (p) =>
+      auxPanelsRef?.openBtw(p) ??
+      Promise.resolve({ ok: false, message: "Editor tabs are not ready yet." }),
+    openSideThread: (p) =>
+      auxPanelsRef?.openSideThread(p) ??
+      Promise.resolve({ ok: false, message: "Editor tabs are not ready yet." }),
+    focusMain: (p) =>
+      auxPanelsRef?.focusMain(p) ??
+      Promise.resolve({ ok: false, message: "Editor tabs are not ready yet." }),
+  };
   const rpc = createRpcDispatcher(
     controller,
     log,
@@ -135,6 +153,7 @@ export function activate(context: vscode.ExtensionContext): void {
     () => syncExtensionServer(),
     cliUpdate,
     pty,
+    auxHandles,
   );
   const provider = new SidebarProvider(
     context.extensionUri,
@@ -150,7 +169,19 @@ export function activate(context: vscode.ExtensionContext): void {
     () => cliUpdate.state,
     pty,
   );
-  pushCliUpdate = () => provider.pushCliUpdate();
+  const auxPanels = new AuxPanelManager({
+    extensionUri: context.extensionUri,
+    controller,
+    rpc,
+    cliState: () => cliUpdate.state,
+    pty,
+    focusMain: (sessionID) => provider.focusSession(sessionID),
+  });
+  auxPanelsRef = auxPanels;
+  pushCliUpdate = () => {
+    provider.pushCliUpdate();
+    auxPanels.pushCliUpdate();
+  };
   // The optional voice feature: the palette route to the same call the sidebar
   // button makes. A refusal is always explained, so this is a warning with the
   // reason, never a silent no-op.
@@ -194,15 +225,17 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
   ptyView = {
-    // Both surfaces can own a terminal: the sidebar and the editor panel each
-    // have their own webview, so output has to reach both.
+    // Every chat surface can own a terminal: the sidebar, the editor panel and
+    // any open side-thread tabs each have their own webview.
     data: (id, d) => {
       provider.postPtyData(id, d);
       panelProvider.postPtyData(id, d);
+      auxPanels.postPtyData(id, d);
     },
     exit: (id, c) => {
       provider.postPtyExit(id, c);
       panelProvider.postPtyExit(id, c);
+      auxPanels.postPtyExit(id, c);
     },
   };
   const autoCompact = new AutoCompactWatcher(controller, log);
@@ -360,6 +393,7 @@ export function activate(context: vscode.ExtensionContext): void {
     autoCompact,
     autoTitle,
     notifications,
+    auxPanels,
     rpc.previews,
     vscode.window.registerWebviewViewProvider(SIDEBAR_VIEW_ID, provider, {
       webviewOptions: { retainContextWhenHidden: true },

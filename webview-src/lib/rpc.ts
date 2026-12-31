@@ -70,6 +70,16 @@ class RpcClient {
   postPtyInput(ptyID: string, data: string): void {
     this.api.postMessage({ type: "ptyInput", ptyID, data });
   }
+
+  /**
+   * Send a small non-RPC message to the host. Used by auxiliary webview panels
+   * (the `/btw` sidebar tab) for their hello handshake and other panel-local
+   * events; VS Code exposes only one `acquireVsCodeApi()` handle per webview,
+   * so panels share this one through the singleton.
+   */
+  postMessageToHost(message: Record<string, unknown>): void {
+    this.api.postMessage(message);
+  }
 }
 
 function isRpcResult(value: unknown): value is {

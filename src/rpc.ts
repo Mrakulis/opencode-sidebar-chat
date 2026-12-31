@@ -7,6 +7,7 @@ import { canonicalizeDirectory, planWorkspaceFile } from "./directory";
 import { attachmentDir, pruneAttachmentDir } from "./attachmentTemp";
 import { launchSubagent } from "./subagentLaunch";
 import { composeBtwPrompt } from "./btwPrompt";
+import type { AuxPanelHandles } from "./auxPanels";
 import {
   normalizeSideList,
   normalizeSideMetadata,
@@ -133,6 +134,7 @@ export function createRpcDispatcher(
   syncServers?: () => Promise<void>,
   cliUpdate?: CliUpdateService,
   pty?: PtyBridge,
+  auxPanels?: AuxPanelHandles,
 ) {
   const api = createApi({
     getClient: () => controller.getClient(),
@@ -521,6 +523,43 @@ export function createRpcDispatcher(
     }
   };
 
+  /** Create a 2.7.0 side thread over the raw side route. */
+  const createSideThread = async (
+    sessionID: string,
+    question: string,
+  ): Promise<
+    | { ok: true; thread: { id: string; title?: string } }
+    | { ok: false; unsupported?: true; message: string }
+  > => {
+    const raw = await daemonFetchRaw(
+      "POST",
+      `/api/experimental/session/${encodeURIComponent(sessionID)}/side`,
+      { question },
+      { timeoutMs: 30_000 },
+    );
+    if (!raw) {
+      return {
+        ok: false,
+        message: "The OpenCode service did not answer. Try again when the connection is back.",
+      };
+    }
+    if (!raw.ok) return sideCreateFailure(raw.status, raw.bytes.toString("utf8"));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.bytes.toString("utf8"));
+    } catch {
+      return { ok: false, message: "The daemon returned an unreadable side thread." };
+    }
+    const thread = normalizeSideThread(parsed);
+    if (!thread) {
+      return { ok: false, message: "The daemon answered, but not with a side thread." };
+    }
+    return {
+      ok: true,
+      thread: { id: thread.id, ...(thread.title ? { title: thread.title } : {}) },
+    };
+  };
+
   /** Handlers may register incrementally; unknown methods are reported, not thrown. */
   /** Session lifecycle, active-session tracking and UI state mirrors. */
   const sessionHandlers: HandlerMap = {
@@ -553,34 +592,48 @@ export function createRpcDispatcher(
       }
       return { available: true, threads: normalizeSideList(raw) };
     },
-    "side.create": async (p) => {
+    /**
+     * `/side <question>`: create the thread and open it in its own editor tab,
+     * leaving the chat it was asked from untouched. A created thread whose tab
+     * cannot open still reports the thread id and the failure message.
+     */
+    "side.open": async (p) => {
       const sessionID = str(p, "sessionID");
       const question = str(p, "question").trim();
       if (!question) throw new Error("rpc: side thread requires a question");
-      const raw = await daemonFetchRaw(
-        "POST",
-        `/api/experimental/session/${encodeURIComponent(sessionID)}/side`,
-        { question },
-        { timeoutMs: 30_000 },
-      );
-      if (!raw) {
+      const created = await createSideThread(sessionID, question);
+      if (!created.ok) return created;
+      if (!auxPanels) {
         return {
-          ok: false,
-          message: "The OpenCode service did not answer. Try again when the connection is back.",
+          ...created,
+          opened: false,
+          message: "The side thread was created, but editor tabs are not available in this window.",
         };
       }
-      if (!raw.ok) return sideCreateFailure(raw.status, raw.bytes.toString("utf8"));
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw.bytes.toString("utf8"));
-      } catch {
-        return { ok: false, message: "The daemon returned an unreadable side thread." };
+      const title = created.thread.title?.trim() || question;
+      const opened = await auxPanels.openSideThread({
+        sessionID: created.thread.id,
+        title,
+      });
+      return {
+        ...created,
+        opened: opened.ok,
+        ...(opened.ok ? {} : { message: opened.message ?? "Could not open the side thread tab." }),
+      };
+    },
+    "panel.openSideThread": async (p) => {
+      if (!auxPanels) {
+        return { ok: false, message: "Editor tabs are not available in this window." };
       }
-      const thread = normalizeSideThread(parsed);
-      if (!thread) {
-        return { ok: false, message: "The daemon answered, but not with a side thread." };
+      const sessionID = optStr(p, "sessionID") ?? "";
+      const title = optStr(p, "title");
+      return auxPanels.openSideThread({ sessionID, ...(title ? { title } : {}) });
+    },
+    "panel.focusMain": async (p) => {
+      if (!auxPanels) {
+        return { ok: false, message: "Editor tabs are not available in this window." };
       }
-      return { ok: true, thread };
+      return auxPanels.focusMain({ sessionID: optStr(p, "sessionID") ?? "" });
     },
     "side.metadata": async (p) => {
       const sessionID = str(p, "sessionID");
@@ -1600,6 +1653,24 @@ export function createRpcDispatcher(
         (await api.sessionGenerate(str(p, "sessionID"), composeBtwPrompt(str(p, "question")))) ??
         "",
     }),
+    /**
+     * `/btw <question>` from the chat: the question is answered in its own
+     * editor-tab webview panel (`AuxPanelManager`), not in a modal over the
+     * chat, so the conversation stays usable while the model answers.
+     */
+    "btw.open": async (p) => {
+      if (!auxPanels) {
+        return { ok: false, message: "Editor tabs are not available in this window." };
+      }
+      const sessionID = optStr(p, "sessionID") ?? "";
+      const question = optStr(p, "question") ?? "";
+      const sessionTitle = optStr(p, "sessionTitle");
+      return auxPanels.openBtw({
+        sessionID,
+        question,
+        ...(sessionTitle ? { sessionTitle } : {}),
+      });
+    },
   };
 
   /** Shells and ptys. */

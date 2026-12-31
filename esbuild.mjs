@@ -67,6 +67,22 @@ const /** @type {import("esbuild").BuildOptions} */ webviewOptions = {
     logLevel: "info",
   };
 
+// The `/btw` side-question editor tab is its own small React entry so it does
+// not boot the full chat app in a scratchpad panel. It shares styles.css.
+const /** @type {import("esbuild").BuildOptions} */ btwPanelOptions = {
+    entryPoints: ["webview-src/btw.tsx"],
+    bundle: true,
+    platform: "browser",
+    target: "es2022",
+    format: "iife",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    outfile: "media/webview/btw.js",
+    sourcemap: false,
+    minify: true,
+    logLevel: "info",
+  };
+
 function copyAssets() {
   mkdirSync(dirname("media/webview/main.css"), { recursive: true });
   copyFileSync("webview-src/styles.css", "media/webview/main.css");
@@ -83,14 +99,15 @@ function copyAssets() {
 
 try {
   if (watch) {
-    const [ext, web, comp, boot] = await Promise.all([
+    const [ext, web, btw, comp, boot] = await Promise.all([
       context(extensionOptions),
       context(webviewOptions),
+      context(btwPanelOptions),
       context(companionOptions),
       context(bootOptions),
     ]);
     copyAssets();
-    await Promise.all([ext.watch(), web.watch(), comp.watch(), boot.watch()]);
+    await Promise.all([ext.watch(), web.watch(), btw.watch(), comp.watch(), boot.watch()]);
     // CSS isn't part of the esbuild graph — re-copy on change or the
     // webview goes stale during --watch.
     watchFile("webview-src/styles.css", () => {
@@ -114,6 +131,7 @@ try {
     await Promise.all([
       build(extensionOptions),
       build(webviewOptions),
+      build(btwPanelOptions),
       build(companionOptions),
       build(bootOptions),
     ]);

@@ -8,7 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ### Added
 
-- **Side threads keep follow-up questions out of the main chat.** Type `/side <question>` to fork a persistent side conversation from the current chat's context; the new chat opens on its own, a bar links back to the main session, and Side threads in the session menu lists every thread. `/btw` stays the quick one-shot question that leaves no transcript.
+- **Side threads open in their own editor tab.** Type `/side <question>` to fork a persistent side conversation from the current chat's context. The new thread opens as its own tab, leaving the main chat untouched and usable; a bar in the tab links back to the main session, and Side threads in the session menu lists every thread and opens each one in its tab.
+- **Side questions open in their own editor tab too.** `/btw <question>` no longer blocks the chat with a dialog: the question and answer open in a dedicated editor tab, the composer is free immediately, and you can ask follow-up side questions there. The tab keeps each question with its answer, offers Copy and Retry, and stays out of the conversation transcript.
 - **Create and edit automations from the panel.** Automations now has a form for a prompt, shell command or code run on an interval, cron schedule, fixed time or server event, and existing automations can change their trigger, action, timeout and expiry as well as their name.
 - **More slash commands, and a searchable list of them.** The composer now recognises `/side`, `/automation`, `/models`, `/mcps`, `/plugins`, `/connect`, `/worktrees`, `/terminal`, `/stats`, `/settings`, `/pair`, `/status`, `/rename`, `/fork`, `/copy` and `/diff`, plus `/summarize` for compact, `/resume` and `/continue` for sessions, and `/schedule` for automations. `/help` opens a searchable command drawer instead of a long notice line.
 - **The model manager shows what each model can do.** Rows now carry small tags for reasoning variants, tools, temperature, media input, availability status and release month.
@@ -17,6 +18,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 - **Published artifacts and background jobs update while their panels are open.** An artifact or job change now refreshes the list instead of waiting for the panel to be reopened.
 - **Tool media references preview inline.** A tool result that points at a file the service stores no longer shows a broken image.
+- **Editor prompts and notification actions reach the chat again.** Prompts staged from the editor context menu, session selections from notifications and drawer requests now arrive in the sidebar instead of waiting for a ready handshake that never completed.
 
 ## [1.27.1] - 2026-12-31
 
