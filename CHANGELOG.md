@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.29.0] - 2027-01-01
+
 ### Security
 
 - **Companion sign-in is throttled.** Repeated failed password attempts from one address are blocked temporarily with a retry delay, and are logged without credentials. A correct password still works while guesses from the same address are blocked, so an attacker cannot lock out the owner.
