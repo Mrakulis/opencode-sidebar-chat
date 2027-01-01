@@ -154,7 +154,9 @@ export function artifactTarget(host: ArtifactHost): ArtifactTarget | undefined {
 export function artifactFileName(target: ArtifactTarget): string {
   const extension = target.platform === "linux" ? "tar.gz" : "zip";
   const suffix = `${target.baseline ? "-baseline" : ""}${target.musl ? "-musl" : ""}`;
-  return `opencode-${target.platform}-${target.arch}${suffix}.${extension}`;
+  // The channel names the Windows build "windows", not Node's "win32".
+  const platform = target.platform === "win32" ? "windows" : target.platform;
+  return `opencode-${platform}-${target.arch}${suffix}.${extension}`;
 }
 
 export function artifactUrl(target: ArtifactTarget): string {

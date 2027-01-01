@@ -48,7 +48,7 @@ describe("artifactTarget", () => {
   it("uses zip on Windows and macOS and tar.gz on Linux", () => {
     assert.equal(
       artifactFileName(target({ platform: "win32", avx2: true })!),
-      "opencode-win32-x64.zip",
+      "opencode-windows-x64.zip",
     );
     assert.equal(
       artifactFileName(target({ platform: "darwin", arch: "arm64" })!),
@@ -72,7 +72,7 @@ describe("artifactUrl", () => {
   it("asks the update service, which redirects to the published file", () => {
     assert.equal(
       artifactUrl(target({ platform: "win32" })!),
-      "https://opencode.ai/update/api/latest/cli/opencode/opencode-win32-x64.zip",
+      "https://opencode.ai/update/api/latest/cli/opencode/opencode-windows-x64.zip",
     );
   });
 });
@@ -326,7 +326,7 @@ describe("installArtifactCli", () => {
       (call) => (call[0] === "curl" || call[0] === "curl.exe") && call.includes("-o"),
     );
     assert.ok(
-      download?.some((arg) => arg.endsWith("opencode-win32-x64-baseline.zip")),
+      download?.some((arg) => arg.endsWith("opencode-windows-x64-baseline.zip")),
       download?.join(" "),
     );
     fs.rmSync(dir, { recursive: true, force: true });
