@@ -13,12 +13,20 @@ import {
 
 describe("isLoopback", () => {
   it("accepts loopback hostnames", () => {
-    for (const h of ["127.0.0.1", "localhost", "::1", "::ffff:127.0.0.1"]) {
+    for (const h of [
+      "127.0.0.1",
+      "127.0.0.2",
+      "127.255.255.254",
+      "localhost",
+      "::1",
+      "::ffff:127.0.0.1",
+      "::ffff:127.10.20.30",
+    ]) {
       assert.equal(isLoopback(h), true, h);
     }
   });
   it("treats non-loopback binds as remote (password required)", () => {
-    for (const h of ["0.0.0.0", "192.168.1.10", "example.com", "127.0.0.2", ""]) {
+    for (const h of ["0.0.0.0", "192.168.1.10", "example.com", "127.0.0.256", "127.evil", ""]) {
       assert.equal(isLoopback(h), false, h);
     }
   });

@@ -94,7 +94,7 @@ function btwPanelHtml(
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonceValue}'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} data:;" />
+  content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonceValue}'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} data:; form-action 'none'; base-uri 'none';" />
 <link rel="stylesheet" href="${styles}" />
 <title>Side question</title>
 </head>
@@ -105,6 +105,13 @@ function btwPanelHtml(
 </body>
 </html>`;
 }
+
+/**
+ * The only RPC methods the `/btw` panel may call. Its answers render model
+ * output through the markdown sink, so a script there must not reach the rest
+ * of the dispatcher (`shell.create`, `pty.create`, `file.read`, ...).
+ */
+export const BTW_RPC_ALLOWLIST: ReadonlySet<string> = new Set(["btw.ask", "transcript.copy"]);
 
 /**
  * One dedicated `/btw` webview panel. It owns only its own small RPC bridge
@@ -197,6 +204,15 @@ class BtwPanelHost implements vscode.Disposable {
       typeof message.id !== "number" ||
       typeof message.method !== "string"
     ) {
+      return;
+    }
+    if (!BTW_RPC_ALLOWLIST.has(message.method)) {
+      void this.panel.webview.postMessage({
+        type: "rpcResult",
+        id: message.id,
+        ok: false,
+        error: "method not allowed in this panel",
+      });
       return;
     }
     const params =

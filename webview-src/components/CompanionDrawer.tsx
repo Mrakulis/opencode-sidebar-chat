@@ -4,6 +4,7 @@ import { rpc } from "../lib/rpc";
 import { MOBILE_APP } from "../lib/mobileApp";
 import type { CompanionAutostartInfo, MobileRemindState } from "../../src/protocol";
 import { pairUrl } from "../../src/pairingUrl";
+import { MIN_COMPANION_PASSWORD_LENGTH } from "../../src/companionSecurity";
 import { Drawer } from "./Drawer";
 import { Icon } from "./icons";
 
@@ -12,7 +13,6 @@ interface CompanionConfig {
   hostname: string;
   port: number;
   username: string;
-  password: string;
   cors: string[];
 }
 
@@ -25,6 +25,10 @@ interface PairMint {
 
 interface CompanionStatus {
   config: CompanionConfig;
+  /** Whether a password is stored on the host (the password itself is never sent). */
+  passwordSet?: boolean;
+  /** True when the stored password is shorter than the recommended minimum. */
+  passwordWeak?: boolean;
   url?: string;
   running: boolean;
   /** True when a detached host serves the port (background mode working). */
@@ -79,6 +83,15 @@ interface Props {
 }
 
 const REMIND_KEY = "oc2.mobile.remind";
+
+/** Client-side loopback check for the plain-HTTP warning (mirrors isLoopback). */
+function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  if (!h) return false;
+  if (h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+  const mapped = h.startsWith("::ffff:") ? h.slice("::ffff:".length) : h;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(mapped);
+}
 
 function readRemindLocal(): boolean {
   try {
@@ -174,7 +187,10 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
   const [hostname, setHostname] = useState("127.0.0.1");
   const [port, setPort] = useState(12421);
   const [username, setUsername] = useState("opencode");
+  // Write-only draft: empty means "keep the stored password"; the host returns
+  // only `passwordSet`, never the secret.
   const [password, setPassword] = useState("");
+  const [passwordDirty, setPasswordDirty] = useState(false);
   const [cors, setCors] = useState("");
   const [globalMode, setGlobalMode] = useState(false);
   const [startAtLogin, setStartAtLogin] = useState(false);
@@ -192,7 +208,8 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
       setHostname(res.config.hostname);
       setPort(res.config.port);
       setUsername(res.config.username);
-      setPassword(res.config.password);
+      setPassword("");
+      setPasswordDirty(false);
       setCors(res.config.cors.join(", "));
       setGlobalMode(res.global ?? false);
       setStartAtLogin(res.startAtLogin ?? false);
@@ -261,22 +278,48 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
     return () => clearInterval(id);
   }, [tunnelMode, tunnelState, refreshStatus]);
 
+  const serverPayload = (extra: Record<string, unknown> = {}): Record<string, unknown> => {
+    const corsArr = cors
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      hostname: hostname.trim() || "127.0.0.1",
+      port,
+      username: username.trim() || "opencode",
+      cors: corsArr,
+      // Only send the password when the user typed or cleared it. Leaving the
+      // field blank must keep the stored password instead of overwriting it.
+      ...(passwordDirty ? { password } : {}),
+      ...extra,
+    };
+  };
+
+  const applySaved = (res: CompanionStatus): void => {
+    setStatus(res);
+    setPassword("");
+    setPasswordDirty(false);
+  };
+
+  const generatePassword = (): void => {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    setPassword(value);
+    setPasswordDirty(true);
+  };
+
+  const clearPassword = (): void => {
+    setPassword("");
+    setPasswordDirty(true);
+  };
+
   const save = async (): Promise<void> => {
     setSaving(true);
     setError(undefined);
     try {
-      const corsArr = cors
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const res = await rpc.call<CompanionStatus>("companion.update", {
-        hostname: hostname.trim() || "127.0.0.1",
-        port,
-        username: username.trim() || "opencode",
-        password,
-        cors: corsArr,
-      });
-      setStatus(res);
+      const res = await rpc.call<CompanionStatus>("companion.update", serverPayload());
+      applySaved(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -288,19 +331,11 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
     setSaving(true);
     setError(undefined);
     try {
-      const corsArr = cors
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const res = await rpc.call<CompanionStatus>("companion.update", {
-        enabled: true,
-        hostname: hostname.trim() || "127.0.0.1",
-        port,
-        username: username.trim() || "opencode",
-        password,
-        cors: corsArr,
-      });
-      setStatus(res);
+      const res = await rpc.call<CompanionStatus>(
+        "companion.update",
+        serverPayload({ enabled: true }),
+      );
+      applySaved(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -505,6 +540,12 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
     void rpc.call("url.open", { url: MOBILE_APP.learnMoreUrl }).catch(() => undefined);
   };
 
+  const passwordConfigured = status?.passwordSet === true;
+  const passwordWeak = passwordDirty
+    ? password.length > 0 && password.length < MIN_COMPANION_PASSWORD_LENGTH
+    : status?.passwordWeak === true;
+  const plainHttpRemote = !isLoopbackHost(hostname) && !tunnelMode;
+
   return (
     <Drawer
       title="Mobile & Companion"
@@ -652,10 +693,10 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
               <button
                 type="button"
                 className="chip"
-                disabled={saving || !password}
+                disabled={saving || (!password && !passwordConfigured)}
                 onClick={() => void bindAllInterfaces()}
                 title={
-                  password
+                  password || passwordConfigured
                     ? "Bind every interface instead, so the companion starts even before the mesh is up"
                     : "Set a password first — binding every interface without one is refused"
                 }
@@ -733,12 +774,19 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
               </div>
               <div>
                 <span>Password</span>
-                <code>{password ? "••••••••" : "Not set"}</code>
+                <code>{passwordConfigured ? "••••••••" : "Not set"}</code>
               </div>
             </div>
             <div className="companion-section-note">
               Use these details in the companion app. The gateway uses HTTP + SSE on the fixed port.
             </div>
+            {plainHttpRemote && (
+              <div className="companion-section-note warning">
+                This bind uses plain HTTP on your local network: credentials, file contents and
+                terminal input are not encrypted. Use the public tunnel, Tailscale, or bind
+                127.0.0.1 when you do not need LAN access.
+              </div>
+            )}
           </div>
         </details>
 
@@ -983,10 +1031,42 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
                   <input
                     type="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="long random value"
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setPasswordDirty(true);
+                    }}
+                    placeholder={
+                      passwordConfigured
+                        ? "Leave blank to keep the current password"
+                        : "long random value"
+                    }
                   />
-                  <small>Empty means no auth, only safe on localhost.</small>
+                  <small>
+                    {passwordConfigured
+                      ? "Stored on this machine; leave blank to keep it."
+                      : "Leave empty for no auth, which is only safe on localhost."}
+                  </small>
+                  <div className="companion-password-actions">
+                    <button type="button" className="chip" onClick={generatePassword}>
+                      Generate strong password
+                    </button>
+                    {passwordConfigured && (
+                      <button type="button" className="chip" onClick={clearPassword}>
+                        Clear password
+                      </button>
+                    )}
+                  </div>
+                  {!passwordConfigured && !(passwordDirty && password.length > 0) && (
+                    <small className="companion-inline-warning">
+                      No password: any local process or user account can call the companion API.
+                    </small>
+                  )}
+                  {passwordWeak && (
+                    <small className="companion-inline-warning">
+                      Use at least {MIN_COMPANION_PASSWORD_LENGTH} characters for a password exposed
+                      to your network.
+                    </small>
+                  )}
                 </label>
               </div>
               <button
@@ -1007,7 +1087,10 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
                     onChange={(e) => setCors(e.target.value)}
                     placeholder="http://localhost:5173"
                   />
-                  <small>Browser-only; native apps ignore CORS.</small>
+                  <small>
+                    Browser-only; native apps ignore CORS. List exact origins (no wildcards or
+                    paths).
+                  </small>
                 </label>
               </details>
             </div>

@@ -117,6 +117,7 @@ describe("decideCliPresence", () => {
 describe("installCommandsFor", () => {
   it("pins the exact release for the npm fallback, as the CLI's own updater does", () => {
     assert.equal(npmInstallCommand("2.2.0"), "npm install -g --force @opencode/cli@2.2.0");
+    assert.throws(() => npmInstallCommand("2.2.0; touch /tmp/x"), /invalid version/);
   });
 
   it("orders the managers we agreed on", () => {

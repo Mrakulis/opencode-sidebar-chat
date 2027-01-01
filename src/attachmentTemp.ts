@@ -18,6 +18,43 @@ export function attachmentDir(tmpdir: string = os.tmpdir()): string {
   return path.join(tmpdir, "opencode-files");
 }
 
+/** Private modes for the temp directory and the files written into it. */
+export const PRIVATE_DIR_MODE = 0o700;
+export const PRIVATE_FILE_MODE = 0o600;
+
+function ownedByCurrentUser(stats: fs.Stats): boolean {
+  if (process.platform === "win32" || typeof process.getuid !== "function") return true;
+  return typeof stats.uid === "number" && stats.uid === process.getuid();
+}
+
+/**
+ * Validate a fixed-name temp directory before writing into or pruning it.
+ * Refuses a symlink (including a pre-planted link to a victim directory) or a
+ * directory owned by another local account, and tightens a permissive mode on
+ * POSIX when we own it.
+ */
+export async function ensurePrivateDir(dir: string): Promise<void> {
+  let stats: fs.Stats | undefined;
+  try {
+    stats = await fs.promises.lstat(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+  }
+  if (!stats) {
+    await fs.promises.mkdir(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+    stats = await fs.promises.lstat(dir);
+  }
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new Error("temporary directory is not a real directory");
+  }
+  if (!ownedByCurrentUser(stats)) {
+    throw new Error("temporary directory is owned by another user");
+  }
+  if (process.platform !== "win32") {
+    await fs.promises.chmod(dir, PRIVATE_DIR_MODE).catch(() => undefined);
+  }
+}
+
 /**
  * Delete the attachment copies in `dir` older than `maxAgeMs`.
  *
@@ -30,6 +67,15 @@ export async function pruneAttachmentDir(
   now: number = Date.now(),
   maxAgeMs: number = ATTACHMENT_MAX_AGE_MS,
 ): Promise<number> {
+  let root: fs.Stats;
+  try {
+    root = await fs.promises.lstat(dir);
+  } catch {
+    return 0;
+  }
+  // Never follow a symlinked or foreign-owned root: the pruner must not become
+  // an arbitrary-old-file deletion primitive for a pre-planted temp name.
+  if (root.isSymbolicLink() || !root.isDirectory() || !ownedByCurrentUser(root)) return 0;
   let names: string[];
   try {
     names = await fs.promises.readdir(dir);

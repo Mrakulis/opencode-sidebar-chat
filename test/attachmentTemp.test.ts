@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { pruneAttachmentDir, ATTACHMENT_MAX_AGE_MS } from "../src/attachmentTemp";
+import {
+  pruneAttachmentDir,
+  ATTACHMENT_MAX_AGE_MS,
+  PRIVATE_DIR_MODE,
+  ensurePrivateDir,
+} from "../src/attachmentTemp";
 
 /**
  * Attachments are copied into a temp folder for the daemon to read. Nothing
@@ -42,5 +47,46 @@ describe("pruneAttachmentDir", () => {
   it("reports nothing when the folder does not exist", async () => {
     const missing = path.join(os.tmpdir(), `oc2-missing-${Date.now()}`);
     assert.equal(await pruneAttachmentDir(missing), 0);
+  });
+
+  it("creates the private temp directory with owner-only permissions", async () => {
+    const base = await fs.promises.mkdtemp(path.join(os.tmpdir(), "oc2-attach-"));
+    try {
+      const dir = path.join(base, "opencode-files");
+      await ensurePrivateDir(dir);
+      const stats = await fs.promises.lstat(dir);
+      assert.equal(stats.isDirectory(), true);
+      assert.equal(stats.isSymbolicLink(), false);
+      if (process.platform !== "win32") {
+        assert.equal(stats.mode & 0o777, PRIVATE_DIR_MODE);
+      }
+      await ensurePrivateDir(dir); // idempotent on an existing owned directory
+    } finally {
+      await fs.promises.rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a symlinked root when writing and pruning", async (t) => {
+    const base = await fs.promises.mkdtemp(path.join(os.tmpdir(), "oc2-attach-"));
+    const victim = path.join(base, "victim");
+    const link = path.join(base, "opencode-files");
+    await fs.promises.mkdir(victim);
+    const old = path.join(victim, "old.txt");
+    await fs.promises.writeFile(old, "x");
+    const past = new Date(Date.now() - ATTACHMENT_MAX_AGE_MS - 60_000);
+    await fs.promises.utimes(old, past, past);
+    try {
+      try {
+        await fs.promises.symlink(victim, link, "dir");
+      } catch {
+        t.skip("symlink creation is not permitted on this host");
+        return;
+      }
+      await assert.rejects(ensurePrivateDir(link), /not a real directory/);
+      assert.equal(await pruneAttachmentDir(link, Date.now()), 0);
+      assert.equal(fs.existsSync(old), true, "a symlinked root must not be pruned");
+    } finally {
+      await fs.promises.rm(base, { recursive: true, force: true });
+    }
   });
 });

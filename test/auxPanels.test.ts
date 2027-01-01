@@ -189,6 +189,31 @@ describe("AuxPanelManager.openBtw", () => {
     manager.dispose();
   });
 
+  it("rejects RPC methods outside the panel allowlist before dispatch", async () => {
+    let dispatched = false;
+    const manager = makeManager((request) => {
+      dispatched = true;
+      return { id: request.id, ok: true };
+    });
+    await manager.openBtw({ sessionID: "ses_btw", question: "why?" });
+    const panel = created[created.length - 1];
+    assert.ok(panel);
+    emit(panel, { type: "hello" });
+    for (const method of ["shell.create", "pty.create", "file.read", "companion.status"]) {
+      emit(panel, { type: "rpc", id: 11, method, params: {} });
+    }
+    await settle();
+    assert.equal(dispatched, false, "methods outside the allowlist must not reach the dispatcher");
+    assert.equal(
+      panel.posted.filter((m) => {
+        const msg = m as { type?: unknown; ok?: unknown };
+        return msg.type === "rpcResult" && msg.ok === false;
+      }).length,
+      4,
+    );
+    manager.dispose();
+  });
+
   it("returns an rpc failure to the panel instead of throwing", async () => {
     const manager = makeManager((request) => {
       if (request.method === "btw.ask") throw new Error("model unavailable");

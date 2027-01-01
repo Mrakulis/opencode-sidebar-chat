@@ -494,6 +494,9 @@
         // and from history as the first thing this page does.
         var params = new URLSearchParams(window.location.search);
         var token = params.get("t") || "";
+        // The page token is spent by /session; the companion returns a separate
+        // per-session callback token that transcript/delegate/end must use.
+        var callbackToken = "";
         var modelParam = (params.get("model") || "").trim();
         var engineParam = (params.get("engine") || "").trim();
         var transportParam = (params.get("transport") || "").trim();
@@ -611,7 +614,10 @@
         function apiPost(suffix, body, keepalive) {
           return fetch(voicePath(suffix), {
             method: "POST",
-            headers: { "content-type": "application/json", "X-OpenCode2-Voice": token },
+            headers: {
+              "content-type": "application/json",
+              "X-OpenCode2-Voice": callbackToken || token,
+            },
             body: JSON.stringify(body),
             credentials: "same-origin",
             keepalive: !!keepalive,
@@ -669,6 +675,16 @@
           state.tokenSpent = true;
           var payload = await readPayload(response);
           if (!response.ok) throw apiError(response.status, payload);
+          try {
+            var issued =
+              response.headers && typeof response.headers.get === "function"
+                ? response.headers.get("X-OpenCode2-Voice-Callback")
+                : "";
+            if (issued) callbackToken = issued;
+          } catch (err) {
+            // Missing header (older companion): keep the page token; reports
+            // will fail closed instead of silently using the wrong capability.
+          }
           var transport = payload && payload.data ? payload.data.transport : null;
           if (!transport || typeof transport !== "object")
             throw localError("The voice service answered without a transport.");

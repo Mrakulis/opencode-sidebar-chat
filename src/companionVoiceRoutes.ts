@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import type * as http from "node:http";
 import { BodyTooLargeError, jsonResponder, readJsonBody, requireMethod } from "./companionHttp";
 import type { CompanionLogger } from "./companionCore";
@@ -8,6 +9,7 @@ import {
   DICTATE_END_PATH,
   DICTATE_PAGE_PATH,
   DICTATE_TRANSCRIBE_PATH,
+  VOICE_CALLBACK_HEADER,
   VOICE_DAEMON_SESSION_PATH,
   VOICE_DELEGATE_PATH,
   VOICE_END_PATH,
@@ -27,10 +29,7 @@ import {
   type DictationConfig,
   type VoiceQueueItem,
 } from "./voice";
-import {
-  buildVoiceDelegation,
-  parseVoiceDelegationInput,
-} from "./voiceDelegation";
+import { buildVoiceDelegation, parseVoiceDelegationInput } from "./voiceDelegation";
 
 /**
  * The companion's voice routes.
@@ -91,10 +90,52 @@ export interface VoiceRouteState {
   sessions: Map<string, Record<string, unknown>>;
   /** Dictation model config per dictate-purpose token, with its expiry. */
   dictations: Map<string, { config: DictationConfig; expiresAt: number }>;
+  /**
+   * Per-session callback capabilities issued by a successful `/session` call.
+   * The page token is spent by that call; transcript/delegate/end require this
+   * separate token so a leaked link stays dead once its one session started.
+   */
+  callbacks: Map<string, { expiresAt: number }>;
 }
 
+/** Bound on outstanding callback capabilities (expired entries are pruned). */
+export const VOICE_CALLBACK_LIMIT = 200;
+
 export function createVoiceState(): VoiceRouteState {
-  return { queue: [], used: new Map(), sessions: new Map(), dictations: new Map() };
+  return {
+    queue: [],
+    used: new Map(),
+    sessions: new Map(),
+    dictations: new Map(),
+    callbacks: new Map(),
+  };
+}
+
+function pruneVoiceCallbacks(state: VoiceRouteState, now: number): void {
+  for (const [token, entry] of state.callbacks) {
+    if (entry.expiresAt <= now) state.callbacks.delete(token);
+  }
+  while (state.callbacks.size > VOICE_CALLBACK_LIMIT) {
+    const oldest = state.callbacks.keys().next().value;
+    if (oldest === undefined) break;
+    state.callbacks.delete(oldest);
+  }
+}
+
+function issueVoiceCallback(state: VoiceRouteState, originalToken: string, now: number): string {
+  pruneVoiceCallbacks(state, now);
+  const token = randomBytes(32).toString("base64url");
+  state.callbacks.set(token, {
+    expiresAt: voiceTokenExpiryMs(originalToken) ?? now + VOICE_TOKEN_TTL_MS,
+  });
+  pruneVoiceCallbacks(state, now);
+  return token;
+}
+
+function verifyVoiceCallback(state: VoiceRouteState, token: string, now: number): boolean {
+  pruneVoiceCallbacks(state, now);
+  const entry = state.callbacks.get(token);
+  return !!entry && entry.expiresAt > now;
 }
 
 const DICTATION_ROUTES: ReadonlySet<VoicePublicRoute> = new Set([
@@ -155,10 +196,7 @@ export interface VoiceRouteDeps {
  * The token a browser may present: `?t=` on the page load, the header
  * everywhere else.
  */
-export function voiceTokenFromRequest(
-  req: http.IncomingMessage,
-  kind: VoicePublicRoute,
-): string {
+export function voiceTokenFromRequest(req: http.IncomingMessage, kind: VoicePublicRoute): string {
   if (kind === "page" || kind === "dictate") {
     const url = new URL(req.url ?? "/", "http://localhost");
     return url.searchParams.get("t") ?? "";
@@ -172,9 +210,9 @@ export function voiceTokenFromRequest(
  * companion is refused, so a stolen token is not enough to spend anything.
  * Top-level navigations (the page load) carry no `Origin` at all.
  */
-export function sameOrigin(req: http.IncomingMessage): boolean {
+export function sameOrigin(req: http.IncomingMessage, requireOrigin = false): boolean {
   const origin = req.headers.origin;
-  if (typeof origin !== "string" || !origin) return true;
+  if (typeof origin !== "string" || !origin) return !requireOrigin;
   const host = req.headers.host;
   if (typeof host !== "string" || !host) return false;
   try {
@@ -194,9 +232,21 @@ export async function serveVoiceRoute(
 ): Promise<void> {
   const send = jsonResponder(res, setCorsHeaders);
   const path = VOICE_ROUTE_PATHS[kind];
-  const method = kind === "page" || kind === "dictate" ? "GET" : "POST";
+  const pageLoad = kind === "page" || kind === "dictate";
+  const method = pageLoad ? "GET" : "POST";
   res.setHeader("Cache-Control", "no-store");
-  if (!sameOrigin(req)) {
+  // A top-level page navigation carries no Origin, and native voice clients
+  // (which hold the companion password and call /session and /session/end
+  // directly without a browser) send none either. The browser-only queue
+  // routes (delegate, transcript) and dictation POSTs require a same-origin
+  // Origin header, so a non-browser client replaying a leaked page token is
+  // refused there.
+  const requireOrigin =
+    kind === "delegate" ||
+    kind === "transcript" ||
+    kind === "dictate-transcribe" ||
+    kind === "dictate-end";
+  if (!sameOrigin(req, requireOrigin)) {
     res.writeHead(403, { "Content-Type": "text/plain" });
     res.end("Origin not allowed");
     return;
@@ -205,11 +255,24 @@ export async function serveVoiceRoute(
 
   const token = voiceTokenFromRequest(req, kind);
   const purpose = isDictationRoute(kind) ? "dictate" : "voice";
-  if (!token || !verifyVoiceToken(token, deps.password, Date.now(), purpose)) {
+  const callbackRoute = kind === "transcript" || kind === "delegate";
+  const now = Date.now();
+  // `/session/end` also accepts the page token that already spent its session
+  // so native clients built against the previous contract keep hanging up.
+  const tokenValid = callbackRoute
+    ? verifyVoiceCallback(deps.state, token, now)
+    : kind === "end"
+      ? verifyVoiceCallback(deps.state, token, now) ||
+        (deps.state.used.has(token) && verifyVoiceToken(token, deps.password, now, purpose))
+      : verifyVoiceToken(token, deps.password, now, purpose);
+  if (!token || !tokenValid) {
     // One body for a missing, malformed and expired token: the page's copy for
     // this case tells the user to reopen the link from the extension.
     res.setHeader("WWW-Authenticate", 'Basic realm="OpenCode"');
-    send(401, { _tag: "UnauthorizedError", message: "The link expired. Reopen it from the extension." });
+    send(401, {
+      _tag: "UnauthorizedError",
+      message: "The link expired. Reopen it from the extension.",
+    });
     return;
   }
 
@@ -246,7 +309,10 @@ export async function serveVoiceRoute(
     }
     const rec = audio as { data?: unknown; mime?: unknown; name?: unknown };
     if (typeof rec.data !== "string" || typeof rec.mime !== "string") {
-      send(400, { _tag: "InvalidRequestError", message: "A dictation recording needs data and mime." });
+      send(400, {
+        _tag: "InvalidRequestError",
+        message: "A dictation recording needs data and mime.",
+      });
       return;
     }
     const mime = rec.mime.trim().toLowerCase();
@@ -276,7 +342,8 @@ export async function serveVoiceRoute(
       });
       return;
     }
-    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 200) : undefined;
+    const name =
+      typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 200) : undefined;
     const daemonBody = {
       model: entry.config.model,
       audio: { data: compact, mime: rec.mime.trim(), ...(name ? { name } : {}) },
@@ -348,6 +415,18 @@ export async function serveVoiceRoute(
       VOICE_DAEMON_SESSION_PATH,
       session ? { ...request, session } : request,
     );
+    // A successful session mints the separate callback capability that the
+    // page must present for transcript/delegate/end. It travels in a response
+    // header so the daemon's JSON answer stays verbatim for native clients.
+    if (answer.status >= 200 && answer.status < 300) {
+      const callbackToken = issueVoiceCallback(deps.state, token, Date.now());
+      res.setHeader(VOICE_CALLBACK_HEADER, callbackToken);
+      // Mirror the daemon exactly: its 400/503 messages are user-facing and
+      // say more than anything this process could ("voice needs a stored
+      // OpenAI key").
+      send(answer.status, answer.body);
+      return;
+    }
     // Mirror the daemon exactly: its 400/503 messages are user-facing and say
     // more than anything this process could ("voice needs a stored OpenAI key").
     send(answer.status, answer.body);
@@ -374,7 +453,10 @@ export async function serveVoiceRoute(
     const input = parseVoiceDelegationInput(body);
     const text = input ? buildVoiceDelegation(input) : "";
     if (!input || !text) {
-      send(400, { _tag: "InvalidRequestError", message: "A voice delegation needs something to ask for." });
+      send(400, {
+        _tag: "InvalidRequestError",
+        message: "A voice delegation needs something to ask for.",
+      });
       return;
     }
     // Built here, not in the page: the prompt shape is the wire contract with
@@ -438,13 +520,15 @@ async function serveVoicePage(
         // capture), which a blob URL is the only way to load without shipping a
         // second asset. The page already runs inline script, so this widens
         // nothing that `'unsafe-inline'` had not already allowed.
-        "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src *; media-src *; img-src data: blob:",
+        "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src *; media-src *; img-src data: blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
     });
     res.end(html);
   } catch (error) {
     deps.log.error(`voice page unreadable: ${asset}`, error);
     res.writeHead(500, { "Content-Type": "text/plain" });
-    res.end("The page asset is missing from this extension build. Reinstall or update the extension.");
+    res.end(
+      "The page asset is missing from this extension build. Reinstall or update the extension.",
+    );
   }
 }
 
@@ -494,7 +578,9 @@ export function mintVoiceToken(
 }
 
 /** What `POST /opencode2/voice/token` accepts: an optional provider session config. */
-export function parseVoiceMintBody(value: unknown): { session?: Record<string, unknown> } | undefined {
+export function parseVoiceMintBody(
+  value: unknown,
+): { session?: Record<string, unknown> } | undefined {
   if (value === undefined || value === null) return {};
   if (typeof value !== "object" || Array.isArray(value)) return undefined;
   const session = (value as { session?: unknown }).session;

@@ -2,9 +2,15 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import * as os from "node:os";
+import { randomBytes } from "node:crypto";
 import { createApi } from "./apiAdapter";
 import { canonicalizeDirectory, planWorkspaceFile } from "./directory";
-import { attachmentDir, pruneAttachmentDir } from "./attachmentTemp";
+import {
+  attachmentDir,
+  ensurePrivateDir,
+  PRIVATE_FILE_MODE,
+  pruneAttachmentDir,
+} from "./attachmentTemp";
 import { launchSubagent } from "./subagentLaunch";
 import { composeBtwPrompt } from "./btwPrompt";
 import { parseGoalRpcOutput } from "./goalState";
@@ -68,6 +74,8 @@ import type { CompanionHostSupervisor } from "./companionHost";
 import type { AutostartManager } from "./autostartManager";
 import { autostartActions, describeAutostart } from "./companionAutostart";
 import { readListenConfig, readListenGlobal } from "./extensionServer";
+import { isWeakCompanionPassword, validateCorsEntries } from "./companionSecurity";
+import { validateTerminalCommand } from "./terminalCommand";
 import {
   mintPairOverHttp,
   mintVoiceOverHttp,
@@ -481,6 +489,12 @@ export function createRpcDispatcher(
   /** The companion status payload shared by status/update/restart. */
   const companionPayload = async () => {
     const cfg = readListenConfig();
+    // Never return the plaintext password to the webview: the drawer only needs
+    // to know whether one is set (it never renders the old value). The password
+    // is write-only through `companion.update`.
+    const { password, ...publicConfig } = cfg;
+    const passwordSet = password.length > 0;
+    const passwordWeak = isWeakCompanionPassword(password);
     const startAtLogin = vscode.workspace
       .getConfiguration("opencode2")
       .get<boolean>("server.startAtLogin", false);
@@ -488,7 +502,9 @@ export function createRpcDispatcher(
     if (supervisor) {
       const st = await supervisor.status();
       return {
-        config: cfg,
+        config: publicConfig,
+        passwordSet,
+        passwordWeak,
         url: companion?.url ?? st.dialUrls[0]?.url,
         ...st,
         startAtLogin,
@@ -500,7 +516,9 @@ export function createRpcDispatcher(
       };
     }
     return {
-      config: cfg,
+      config: publicConfig,
+      passwordSet,
+      passwordWeak,
       url: companion?.url,
       running: companion?.isRunning ?? false,
       startAtLogin,
@@ -1429,9 +1447,9 @@ export function createRpcDispatcher(
                   message: `The daemon answered HTTP ${res.status} for this asset.`,
                 };
               }
-              await fs.promises.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+              await ensurePrivateDir(path.dirname(dest));
               const temp = `${dest}.${process.pid}.${Date.now().toString(36)}.part`;
-              const handle = await fs.promises.open(temp, "w");
+              const handle = await fs.promises.open(temp, "w", PRIVATE_FILE_MODE);
               let total = 0;
               try {
                 const reader = res.body.getReader();
@@ -2251,9 +2269,9 @@ export function createRpcDispatcher(
     "providers.connectCommand": async (p) => {
       const integrationID = str(p, "integrationID");
       const methodID = str(p, "methodID");
-      const command = Array.isArray(p.command)
-        ? p.command.filter((part): part is string => typeof part === "string" && part !== "")
-        : [];
+      const validatedCommand = validateTerminalCommand(p.command);
+      if (!validatedCommand.ok) throw new Error(validatedCommand.error);
+      const command = validatedCommand.parts;
       const attemptID = await api.connectCommand(integrationID, methodID, optStr(p, "label"));
       if (!attemptID) throw new Error("the daemon did not return an attempt id");
       if (command.length > 0) {
@@ -2713,12 +2731,18 @@ export function createRpcDispatcher(
       if (data.length > 15_000_000) throw new Error("rpc: file too large (max ~11MB)");
       const name = optStr(p, "name") ?? `file-${Date.now()}`;
       const dir = attachmentDir();
-      await fs.promises.mkdir(dir, { recursive: true });
+      // Refuse a symlinked/foreign-owned temp root and keep the dir private.
+      await ensurePrivateDir(dir);
       // sanitize name (preserves dots so the real extension survives)
       const safe = name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const filePath = path.join(dir, `${Date.now()}-${safe}`);
+      const filePath = path.join(dir, `${Date.now()}-${randomBytes(4).toString("hex")}-${safe}`);
       const buf = Buffer.from(data, "base64");
-      await fs.promises.writeFile(filePath, buf);
+      // `wx` refuses to follow an existing file/symlink at the generated path;
+      // 0600 keeps copied attachments owner-readable on POSIX.
+      await fs.promises.writeFile(filePath, buf, {
+        mode: PRIVATE_FILE_MODE,
+        flag: "wx",
+      });
       // The V2 server validates `files[].uri` as a URI — a bare Win32 path
       // (`C:\...`) is rejected with `InvalidRequestError field: files /
       // Unsupported attachment URI`. Advertise a proper `file://` URL.
@@ -2897,7 +2921,9 @@ export function createRpcDispatcher(
       if (p.cors !== undefined) {
         if (!Array.isArray(p.cors) || !p.cors.every((x) => typeof x === "string"))
           throw new Error("cors must be string[]");
-        writes.push(["server.listenCors", p.cors]);
+        const validated = validateCorsEntries(p.cors);
+        if (!validated.ok) throw new Error(validated.error);
+        writes.push(["server.listenCors", validated.values]);
       }
       if (p.global !== undefined) {
         if (typeof p.global !== "boolean") throw new Error("global must be boolean");

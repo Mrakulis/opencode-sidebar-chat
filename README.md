@@ -156,6 +156,8 @@ The Android client is **OC2 Companion**, a paid app: the phone features are incl
 
 `server.listenGlobal` keeps it running (with a tray icon) after VS Code closes, and `server.startAtLogin` brings it up when you log in. Both are off by default.
 
+A LAN bind is plain HTTP, so usernames, passwords, tokens, files and terminal input cross the local network unencrypted. Use the public tunnel or Tailscale when you need an encrypted path, and prefer a long random password: the login endpoint is reachable from wherever the companion is reachable. The companion password, bind, tunnel and CORS settings, the CLI path and the permission mode are machine-scoped and cannot be overridden by a workspace's `.vscode/settings.json`.
+
 ## Voice sessions (optional)
 
 Voice is off by default. Turn on `opencode2.voice.enabled` and a microphone button appears in the sidebar header (**OpenCode: Open Voice Session** does the same thing). It opens a voice page in your browser, where you press **Start voice session** and talk; the model answers with speech.

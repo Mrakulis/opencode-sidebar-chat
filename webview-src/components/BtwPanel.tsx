@@ -142,6 +142,8 @@ export function BtwPanel({ data }: { data: BtwPanelData }) {
 
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
+      // Only accept host messages from the parent or own window (defense in depth).
+      if (event.source && event.source !== window && event.source !== window.parent) return;
       const incoming = event.data as { type?: unknown; question?: unknown } | undefined;
       if (
         incoming &&

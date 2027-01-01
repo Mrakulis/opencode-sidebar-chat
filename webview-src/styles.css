@@ -2746,6 +2746,13 @@ where esbuild copies them. */
   border-color: color-mix(in srgb, var(--oc2-warn) 45%, var(--oc2-border));
 }
 
+.companion-password-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oc2-space-2);
+  margin-top: var(--oc2-space-1);
+}
+
 .companion-section {
   overflow: hidden;
   background: var(--oc2-bg-surface);

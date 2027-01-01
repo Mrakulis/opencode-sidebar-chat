@@ -74,7 +74,8 @@ export async function serveFsMkdir(
       send(409, { ok: false, error: "a file already exists at that path" });
       return;
     }
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }
 
@@ -155,7 +156,8 @@ export async function serveFsStat(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log.debug(`extensionServer fs/stat ${target} failed: ${message}`, error);
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }
 
@@ -255,7 +257,8 @@ export async function serveFsRead(
     }
     const message = error instanceof Error ? error.message : String(error);
     log.debug(`extensionServer fs/read ${target} failed: ${message}`, error);
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }
 
@@ -370,7 +373,8 @@ export async function serveFsWrite(
       });
       return;
     }
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }
 
@@ -463,7 +467,8 @@ export async function serveFsRename(
       });
       return;
     }
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }
 
@@ -522,6 +527,7 @@ export async function serveFsDelete(
       });
       return;
     }
-    send(500, { ok: false, error: message });
+    // Keep OS paths and error text in the server log; clients get a stable code.
+    send(500, { ok: false, error: "internal-error" });
   }
 }

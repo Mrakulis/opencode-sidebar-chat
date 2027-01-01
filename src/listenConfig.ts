@@ -18,15 +18,27 @@ export interface ListenConfig {
   tunnel?: boolean;
 }
 
+function isLoopbackIPv4(host: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return false;
+  const octets = match.slice(1).map((part) => Number(part));
+  return octets.every((n) => n >= 0 && n <= 255) && octets[0] === 127;
+}
+
+/**
+ * True for any loopback address: the whole `127.0.0.0/8` range, `localhost`,
+ * `::1`, and IPv4-mapped forms. Matching only 127.0.0.1 treated `127.0.0.2` as
+ * non-loopback, which skipped the DNS-rebinding Host guard for a still-local
+ * bind.
+ */
 export function isLoopback(host: string): boolean {
-  const h = host.toLowerCase();
-  return (
-    h === "127.0.0.1" ||
-    h === "localhost" ||
-    h === "::1" ||
-    h === "0:0:0:0:0:0:0:1" ||
-    h === "::ffff:127.0.0.1"
-  );
+  const h = host.trim().toLowerCase();
+  if (!h) return false;
+  if (h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+  if (h.startsWith("::ffff:")) return isLoopbackIPv4(h.slice("::ffff:".length));
+  const mapped = /^0:0:0:0:0:ffff:(.+)$/.exec(h);
+  if (mapped) return isLoopbackIPv4(mapped[1] ?? "");
+  return isLoopbackIPv4(h);
 }
 
 export function expectedAuthHeader(username: string, password: string): string {

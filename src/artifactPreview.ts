@@ -183,7 +183,7 @@ body{padding-bottom:44px}
 </style>`;
   // CSP first in <head>: the document is untrusted HTML from the daemon, so the
   // policy must be in place before anything it references is considered.
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:; media-src data:; script-src 'none'">`;
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; script-src 'none'; form-action 'none'; base-uri 'none'">`;
   const headOpen = /<head\b[^>]*>/i.exec(html);
   let composed: string;
   if (headOpen) {

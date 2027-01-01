@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { flatpakHost, isFlatpak, isPosix } from "./flatpak";
-import { pathProbeCommand, wellKnownCliLocations } from "./locations";
+import { isRemoteCliPath, pathProbeCommand, wellKnownCliLocations } from "./locations";
 import {
   CLI_INSTALL_GUIDE_URL,
   CLI_PACKAGE,
@@ -91,6 +91,9 @@ function isRealExe(p: string): boolean {
 /** All PATH hits for a command name (cross-platform, Flatpak-aware). */
 function whereAll(name: string): Promise<string[]> {
   return new Promise((resolve) => {
+    // A leading dash would be parsed as an option by `where.exe` / `command -v`
+    // (e.g. a configured name like `-x`), and an empty name can only fail.
+    if (!name || name.startsWith("-") || name.includes("\0")) return resolve([]);
     if (!isPosix()) {
       execFile("where.exe", [name], { windowsHide: true, timeout: 10_000 }, (error, stdout) => {
         if (error) return resolve([]);
@@ -280,10 +283,17 @@ async function withHostRealPath(cli: ResolvedCli): Promise<ResolvedCli> {
 }
 
 export async function resolveCli(log: Log): Promise<ResolvedCli | undefined> {
-  const configured = vscode.workspace
+  const rawConfigured = vscode.workspace
     .getConfiguration("opencode2")
     .get<string>("cliPath", "")
     .trim();
+  // A UNC/network path would make Windows contact an attacker SMB/WebDAV host
+  // (NetNTLM disclosure) and then execute its binary. Treat it as unset and
+  // fall back to normal PATH resolution instead.
+  const configured = rawConfigured && !isRemoteCliPath(rawConfigured) ? rawConfigured : "";
+  if (rawConfigured && !configured) {
+    log.debug("cliPath ignored: UNC/network paths are not allowed");
+  }
   const names: string[] = configured ? [configured] : [...new Set<string>([...CANDIDATE_NAMES])];
 
   // Explicit absolute/relative path: try it directly before PATH lookup.

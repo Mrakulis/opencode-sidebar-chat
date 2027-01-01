@@ -47,7 +47,8 @@ function request(
   req.method = method;
   req.headers = {
     [VOICE_TOKEN_HEADER]: token,
-    ...(origin ? { origin } : {}),
+    host: "127.0.0.1:12421",
+    origin: origin ?? "http://127.0.0.1:12421",
   };
   if (method === "GET") req.url = `/opencode2/dictate?t=${encodeURIComponent(token)}`;
   if (body !== undefined) req.end(JSON.stringify(body));

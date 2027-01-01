@@ -162,6 +162,9 @@ export function renderMarkdown(text: string): string {
   }
   const sanitized = purifier.sanitize(html, {
     FORBID_TAGS: ["style", "input", "form"],
+    // Markdown never needs author-supplied inline styles, and allowing them
+    // lets a message paint a full-viewport overlay over the transcript.
+    FORBID_ATTR: ["style"],
     ADD_ATTR: ["target", "class", "type"],
   });
   writeMarkdownCache(text, sanitized);

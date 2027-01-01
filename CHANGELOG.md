@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Security
+
+- **Companion sign-in is throttled.** Repeated failed password attempts from one address are blocked temporarily with a retry delay, and are logged without credentials. A correct password still works while guesses from the same address are blocked, so an attacker cannot lock out the owner.
+- **Cross-origin access is stricter.** The companion no longer reflects an arbitrary web origin with credentials when a wildcard is configured, and ignores wildcards entirely when no password is set. The server settings accept exact origins only and reject wildcards and paths.
+- **The companion password is write-only in the panel.** It is no longer sent to or stored in the chat interface; the panel shows only whether a password is set, warns about short passwords, and offers a generated strong password or a clear action. The password setting is machine-scoped and no longer synced.
+- **Workspace settings can no longer reconfigure the agent or the gateway.** The CLI path, server connection, companion listener and permission mode settings are machine-scoped and restricted in Restricted Mode. A configured CLI path is quoted safely for shell lookup and network paths are refused.
+- **Voice links are scoped to one call.** Starting a voice session returns a separate per-session capability for transcript and delegation reports, and those browser reports require a same-origin request; native callers can still end a call with the link that started it.
+- **Preview and terminal surfaces are harder to abuse.** Markdown drops inline style attributes, artifact previews no longer load remote images and lock down forms and base URLs, provider connect commands are validated before running in a terminal, and the side-question tab can call only its own actions.
+- **Companion responses and temp files are hardened.** API responses carry baseline security headers, internal errors and paths are no longer echoed to remote clients, proxied request bodies and terminal channels are capped, request logs omit query strings, and the temporary attachment folder is private and refuses symlinked or foreign-owned directories.
+- **CLI downloads are checked before extraction.** Downloads must use HTTPS, archives are inspected for unsafe entry paths before unpacking, and the npm repair command validates its version argument.
+- **Updated bundled sanitizer and test tooling** to patched releases.
+
 ## [1.28.0] - 2026-12-31
 
 ### Added

@@ -20,6 +20,13 @@ import * as http from "node:http";
 import * as https from "node:https";
 import * as os from "node:os";
 import { timingSafeEqual } from "node:crypto";
+import { Transform } from "node:stream";
+import {
+  AuthThrottle,
+  corsDecision,
+  isWeakCompanionPassword,
+  MIN_COMPANION_PASSWORD_LENGTH,
+} from "./companionSecurity";
 import {
   serveFsDelete,
   serveFsMkdir,
@@ -666,6 +673,18 @@ function osNetworkInterfaces(): NodeJS.Dict<os.NetworkInterfaceInfo[]> {
 /** Retry cadence while waiting for a configured bind address to appear. */
 const ADDRESS_RETRY_MS = 2_000;
 
+/** Cap on a request body forwarded to the daemon (connections are authenticated). */
+const PROXY_BODY_LIMIT_BYTES = 64 * 1024 * 1024;
+
+/** Baseline headers placed on every companion response before routing. */
+function applyBaselineSecurityHeaders(res: http.ServerResponse): void {
+  if (res.headersSent) return;
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+}
+
 /**
  * The companion HTTP server: auth + CORS gate, extension-owned control routes,
  * and a streaming proxy to the local Opencode daemon.
@@ -695,6 +714,8 @@ export class CompanionServer {
    */
   private readonly voiceState: VoiceRouteState = createVoiceState();
   private readonly ptyChannels: PtyChannelRegistry;
+  /** Per-source-IP failed Basic-auth limiter (process-local; one host owns the port). */
+  private readonly authThrottle = new AuthThrottle();
 
   constructor(private readonly deps: CompanionHostDeps) {
     // The daemon's pty is a WebSocket with no REST pair, so the companion owns
@@ -953,6 +974,14 @@ export class CompanionServer {
       return;
     }
 
+    // Short passwords still work, but warn where a network attacker could guess
+    // them; the drawer also shows this warning before the server is started.
+    if (isWeakCompanionPassword(cfg.password) && (!isLoopback(cfg.hostname) || cfg.tunnel)) {
+      this.deps.log.info(
+        `companion password is shorter than the recommended ${MIN_COMPANION_PASSWORD_LENGTH} characters`,
+      );
+    }
+
     // If already running with same config, keep it
     if (
       this.server?.listening &&
@@ -988,11 +1017,12 @@ export class CompanionServer {
       void this.handleRequest(req, res, cfg);
     });
 
-    // Long-lived SSE streams (phone notifications) die on idle TCP without
-    // real bytes — timeouts alone can't hold them. Disable the idle request
-    // timeout globally (REST responses are short anyway) and rely on the
-    // per-SSE `: ping` heartbeat below for keep-alive.
-    server.requestTimeout = 0;
+    // requestTimeout bounds how long a client may take to send the request
+    // (including its body); headersTimeout bounds the headers. The idle socket
+    // timeout stays disabled so a long-running proxied request (an agent turn
+    // waiting for the daemon) is not cut off; SSE streams carry the 15s `: ping`
+    // heartbeat and set per-stream timeouts explicitly.
+    server.requestTimeout = 300_000;
     server.headersTimeout = 60_000;
     server.keepAliveTimeout = 30_000;
     server.timeout = 0;
@@ -1384,6 +1414,8 @@ export class CompanionServer {
     // Terminal channels hold sockets to the daemon; close them first so a
     // stopped companion leaves no attached reader or upstream socket behind.
     this.ptyChannels.closeAll();
+    // A fresh listener starts with a clean auth-failure slate.
+    this.authThrottle.reset();
     // Detach the public tunnel too: a stopped companion must not keep publishing
     // a hostname that forwards to a port nobody serves.
     await this.stopTunnel();
@@ -1419,16 +1451,22 @@ export class CompanionServer {
     cfg: ListenConfig,
   ): Promise<void> {
     try {
+      applyBaselineSecurityHeaders(res);
       await this.handleRequestInner(req, res, cfg);
     } catch (e) {
       // Never leave a request hanging: an unexpected throw (e.g. a malformed
       // discovery URL) used to become an unhandled rejection + dead socket.
       this.deps.log.error("extensionServer request handler failed", e);
       if (!res.headersSent) {
-        const origin = req.headers.origin;
-        if (typeof origin === "string" && (cfg.cors.includes(origin) || cfg.cors.includes("*"))) {
-          res.setHeader("Access-Control-Allow-Origin", origin);
-          res.setHeader("Access-Control-Allow-Credentials", "true");
+        const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+        const policy = corsDecision(cfg.cors, origin, !!cfg.password);
+        if (policy.allowed) {
+          if (policy.wildcard) {
+            res.setHeader("Access-Control-Allow-Origin", "*");
+          } else if (policy.reflectOrigin) {
+            res.setHeader("Access-Control-Allow-Origin", policy.reflectOrigin);
+            res.setHeader("Access-Control-Allow-Credentials", "true");
+          }
           res.setHeader("Vary", "Origin");
         }
         res.writeHead(500, { "Content-Type": "text/plain" });
@@ -1496,17 +1534,23 @@ export class CompanionServer {
       return;
     }
 
-    // CORS preflight handling
-    const origin = req.headers.origin as string | undefined;
-    const corsAllowed = origin && (cfg.cors.includes(origin) || cfg.cors.includes("*"));
+    // CORS preflight handling. A wildcard is NEVER reflected with credentials:
+    // listed origins get an exact credentialed reflection, a wildcard gets
+    // literal `*` without credentials and only while a password gates the API.
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    const cors = corsDecision(cfg.cors, origin, !!cfg.password);
+    const corsAllowed = cors.allowed;
 
     const setCorsHeaders = (): void => {
-      if (!origin) return;
-      if (corsAllowed) {
-        res.setHeader("Access-Control-Allow-Origin", origin);
+      if (!cors.allowed) return;
+      if (cors.wildcard) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.removeHeader("Access-Control-Allow-Credentials");
+      } else if (cors.reflectOrigin) {
+        res.setHeader("Access-Control-Allow-Origin", cors.reflectOrigin);
         res.setHeader("Access-Control-Allow-Credentials", "true");
-        res.setHeader("Vary", "Origin");
       }
+      res.setHeader("Vary", "Origin");
     };
 
     // Voice page routes. The optional voice feature runs in a real browser (a
@@ -1528,10 +1572,11 @@ export class CompanionServer {
       setCorsHeaders();
       if (corsAllowed) {
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-        const reqHeaders = req.headers["access-control-request-headers"];
-        if (typeof reqHeaders === "string")
-          res.setHeader("Access-Control-Allow-Headers", reqHeaders);
-        else res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        // Fixed allowlist: never echo arbitrary Access-Control-Request-Headers.
+        res.setHeader(
+          "Access-Control-Allow-Headers",
+          "Content-Type, Authorization, X-OpenCode2-Voice",
+        );
         // Cache preflight so browser clients stop re-preflighting every request.
         res.setHeader("Access-Control-Max-Age", "600");
       }
@@ -1550,12 +1595,33 @@ export class CompanionServer {
     }
 
     // Auth: the static password OR a valid pairing token, both timing-safe.
-    if (cfg.password && !this.isAuthorized(req, cfg)) {
-      setCorsHeaders();
-      res.setHeader("WWW-Authenticate", 'Basic realm="OpenCode"');
-      res.writeHead(401, { "Content-Type": "text/plain" });
-      res.end("Unauthorized");
-      return;
+    // Failed attempts are throttled per source IP and blocked sources get 429
+    // with Retry-After on further wrong guesses. A CORRECT credential is still
+    // accepted while an IP is blocked so a guessing attacker behind the public
+    // tunnel cannot lock the owner's own health probes or phone out.
+    if (cfg.password) {
+      const clientIp = req.socket.remoteAddress ?? "unknown";
+      const now = Date.now();
+      const retryMs = this.authThrottle.retryAfterMs(clientIp, now);
+      if (this.isAuthorized(req, cfg)) {
+        this.authThrottle.succeed(clientIp);
+      } else if (retryMs > 0) {
+        const seconds = Math.max(1, Math.ceil(retryMs / 1000));
+        this.deps.log.info(`companion auth throttled from ${clientIp} (retry after ${seconds}s)`);
+        setCorsHeaders();
+        res.setHeader("Retry-After", String(seconds));
+        res.writeHead(429, { "Content-Type": "text/plain" });
+        res.end("Too many failed authentication attempts");
+        return;
+      } else {
+        this.authThrottle.fail(clientIp, now);
+        this.deps.log.info(`companion auth failed from ${clientIp}`);
+        setCorsHeaders();
+        res.setHeader("WWW-Authenticate", 'Basic realm="OpenCode"');
+        res.writeHead(401, { "Content-Type": "text/plain" });
+        res.end("Unauthorized");
+        return;
+      }
     }
 
     // Extension-owned control routes (handled locally, not proxied)
@@ -1813,11 +1879,10 @@ export class CompanionServer {
           }),
         );
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
         this.deps.log.error("remote daemon start failed", e);
         setCorsHeaders();
         res.writeHead(500, { "Content-Type": "text/plain" });
-        res.end(`Start failed: ${msg}`);
+        res.end("Start failed. Check the companion log for details.");
       }
       return;
     }
@@ -1967,6 +2032,7 @@ export class CompanionServer {
 
     const isHttps = targetUrl.protocol === "https:";
     const proxyMod = isHttps ? https : http;
+    let bodyTooLarge = false;
 
     const proxyReq = proxyMod.request(
       {
@@ -1991,7 +2057,10 @@ export class CompanionServer {
             lk === "te" ||
             lk === "trailer" ||
             lk === "transfer-encoding" ||
-            lk === "upgrade"
+            lk === "upgrade" ||
+            // The companion's CORS policy is authoritative; never forward a
+            // daemon or upstream access-control-* header.
+            lk.startsWith("access-control-")
           )
             continue;
           // SSE streams are endless — a stale upstream content-length would
@@ -2005,9 +2074,14 @@ export class CompanionServer {
           outHeaders["connection"] = "keep-alive";
           outHeaders["x-accel-buffering"] = "no";
         }
-        if (corsAllowed && origin) {
-          outHeaders["access-control-allow-origin"] = origin;
-          outHeaders["access-control-allow-credentials"] = "true";
+        if (cors.allowed) {
+          if (cors.wildcard) {
+            outHeaders["access-control-allow-origin"] = "*";
+            delete outHeaders["access-control-allow-credentials"];
+          } else if (cors.reflectOrigin) {
+            outHeaders["access-control-allow-origin"] = cors.reflectOrigin;
+            outHeaders["access-control-allow-credentials"] = "true";
+          }
           outHeaders["vary"] = "Origin";
         }
         res.writeHead(proxyRes.statusCode ?? 502, outHeaders as Record<string, string | string[]>);
@@ -2027,7 +2101,9 @@ export class CompanionServer {
         let lastUpstreamAt = Date.now();
         let ended = false;
         const clientIp = req.socket.remoteAddress ?? "?";
-        this.deps.log.info(`extensionServer SSE open (${clientIp} ${targetPath})`);
+        // Log the pathname only: query strings can carry tokens (voice ?t=,
+        // pairing codes) and must not be persisted in companion.log.
+        this.deps.log.info(`extensionServer SSE open (${clientIp} ${pathname})`);
         const onData = (chunk: Buffer): void => {
           bytes += chunk.length;
           lastUpstreamAt = Date.now();
@@ -2047,7 +2123,7 @@ export class CompanionServer {
             proxyRes.off("data", onData);
           } catch {}
           this.deps.log.info(
-            `extensionServer SSE close (${clientIp} ${targetPath} after ${Math.round((Date.now() - startedAt) / 1000)}s, ${bytes}B, ${reason})`,
+            `extensionServer SSE close (${clientIp} ${pathname} after ${Math.round((Date.now() - startedAt) / 1000)}s, ${bytes}B, ${reason})`,
           );
         };
         heartbeat = setInterval(() => {
@@ -2107,14 +2183,49 @@ export class CompanionServer {
 
     proxyReq.on("error", (err) => {
       this.deps.log.debug(`extensionServer proxy error: ${err.message}`, err);
+      if (bodyTooLarge) return; // already answered 413 by the body limiter
       if (!res.headersSent) {
         setCorsHeaders();
         res.writeHead(502, { "Content-Type": "text/plain" });
-        res.end(`Upstream error: ${err.message}`);
+        // Do not echo upstream/OS error text to remote clients; the detail is
+        // in the companion log above.
+        res.end("Upstream error");
       } else {
         try {
           res.end();
         } catch {}
+      }
+    });
+
+    // Cap the proxied request body. Authenticated clients can otherwise stream
+    // an unbounded body to the daemon; local daemon routes have their own
+    // limits, but the proxy itself must stay bounded.
+    let proxiedBytes = 0;
+    const bodyLimit = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        proxiedBytes += chunk.length;
+        if (proxiedBytes > PROXY_BODY_LIMIT_BYTES) {
+          bodyTooLarge = true;
+          callback(new Error("request body too large"));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    bodyLimit.on("error", () => {
+      try {
+        req.unpipe(bodyLimit);
+      } catch {}
+      try {
+        req.resume();
+      } catch {}
+      try {
+        proxyReq.destroy();
+      } catch {}
+      if (!res.headersSent) {
+        setCorsHeaders();
+        res.writeHead(413, { "Content-Type": "text/plain" });
+        res.end("Request body too large");
       }
     });
 
@@ -2131,6 +2242,9 @@ export class CompanionServer {
       method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
     const abortUpstream = (): void => {
       try {
+        bodyLimit.destroy();
+      } catch {}
+      try {
         proxyReq.destroy();
       } catch {}
     };
@@ -2144,7 +2258,8 @@ export class CompanionServer {
       // into a closed socket; the upstream itself is left to finish.
       res.on("close", () => {
         try {
-          req.unpipe?.(proxyReq);
+          req.unpipe?.(bodyLimit);
+          bodyLimit.destroy();
           // A half-sent body would leave proxyReq waiting for the rest forever.
           if (!req.complete) proxyReq.destroy();
         } catch {}
@@ -2153,7 +2268,7 @@ export class CompanionServer {
       req.on("error", abortUpstream);
     }
 
-    // Stream request body
-    req.pipe(proxyReq);
+    // Stream request body through the size-limiting transform.
+    req.pipe(bodyLimit).pipe(proxyReq);
   }
 }

@@ -18,7 +18,7 @@ Bundled into dist/ and media/webview/ (15 packages):
   @standard-schema/spec 1.1.0 - MIT
   @xterm/addon-fit 0.11.0 - MIT
   @xterm/xterm 6.0.0 - MIT
-  dompurify 3.4.14 - (MPL-2.0 OR Apache-2.0)
+  dompurify 3.5.3 - (MPL-2.0 OR Apache-2.0)
   effect 4.0.2 - MIT
   marked 18.0.10 - MIT
   qrcode-generator 2.0.4 - MIT
@@ -264,7 +264,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-dompurify 3.4.14 - (MPL-2.0 OR Apache-2.0)
+dompurify 3.5.3 - (MPL-2.0 OR Apache-2.0)
 ================================================================================
 
 [LICENSE]

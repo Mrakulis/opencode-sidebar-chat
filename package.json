@@ -58,6 +58,28 @@
   ],
   "activationEvents": [],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Dangerous server, CLI, provider and permission settings are ignored in Restricted Mode; trust the workspace to run the agent.",
+      "restrictedConfigurations": [
+        "opencode2.cliPath",
+        "opencode2.permissions.mode",
+        "opencode2.server.baseUrl",
+        "opencode2.server.mode",
+        "opencode2.server.autoStart",
+        "opencode2.server.listenEnabled",
+        "opencode2.server.listenGlobal",
+        "opencode2.server.listenHostname",
+        "opencode2.server.listenPort",
+        "opencode2.server.listenUsername",
+        "opencode2.server.listenPassword",
+        "opencode2.server.listenCors",
+        "opencode2.server.listenTunnel",
+        "opencode2.server.startAtLogin"
+      ]
+    }
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -431,6 +453,7 @@
         "opencode2.server.baseUrl": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "markdownDescription": "Explicit OpenCode V2 server URL (e.g. `http://127.0.0.1:4096`). Leave empty to use `server.mode`."
         },
         "opencode2.server.mode": {
@@ -444,16 +467,19 @@
             "Discover an already-running OpenCode service"
           ],
           "default": "own",
+          "scope": "machine",
           "description": "How to connect to the OpenCode service."
         },
         "opencode2.server.autoStart": {
           "type": "boolean",
           "default": false,
+          "scope": "machine",
           "description": "Start the shared OpenCode background service when no healthy service is discovered. Off by default. Use the 'Restart Background Service' command or the 'Start OpenCode' button, or enable this setting to auto-start on window open."
         },
         "opencode2.cliPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path or command name for the OpenCode CLI. Empty = try 'opencode' then the legacy 'opencode2'."
         },
         "opencode2.cli.checkForUpdates": {
@@ -588,21 +614,25 @@
             "Auto allow: automatically approve permissions that are not explicitly denied"
           ],
           "default": "askFirst",
+          "scope": "machine",
           "markdownDescription": "How to handle permission requests, using OpenCode's own permission semantics. **Ask first** prompts for approval (default). **Auto allow** auto-approves each request with *Allow once*, the same behaviour as OpenCode's session auto-accept (CLI `--auto`); explicit `deny` rules in your `permissions` config still win. `question` requests always prompt. Saved *Allow forever* rules are only created via the button on each prompt, never automatically."
         },
         "opencode2.server.listenEnabled": {
           "type": "boolean",
           "default": false,
+          "scope": "machine",
           "markdownDescription": "Host a stable HTTP server from the extension itself (fixed `IP:port` + own auth) that forwards to the local Opencode service. Off by default. Enable to get a deterministic URL for remote clients (mobile companion, Tailscale, browser). When off, the extension only uses `Service.discover()` + random local port."
         },
         "opencode2.server.listenGlobal": {
           "type": "boolean",
           "default": false,
+          "scope": "machine",
           "markdownDescription": "Run the companion server as a **detached background process** so it keeps answering after every VS Code window closes, with a system-tray icon to disable it. Off by default — when off, the companion stops with VS Code. Requires `opencode2.server.listenEnabled`. Turning this off while the companion is running stops the background process."
         },
         "opencode2.server.listenHostname": {
           "type": "string",
           "default": "127.0.0.1",
+          "scope": "machine",
           "description": "Bind address for the extension-owned server. Use 127.0.0.1 for loopback-only, 0.0.0.0 for LAN. Requires restart of the extension server."
         },
         "opencode2.server.listenPort": {
@@ -610,17 +640,20 @@
           "default": 12421,
           "minimum": 1,
           "maximum": 65535,
+          "scope": "machine",
           "description": "Port for the extension-owned server. Must be free. First VS Code window wins when multiple windows are open."
         },
         "opencode2.server.listenUsername": {
           "type": "string",
           "default": "opencode",
+          "scope": "machine",
           "description": "Basic-auth username for the extension-owned server."
         },
         "opencode2.server.listenPassword": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Basic-auth password for the extension-owned server. Empty = no auth (only safe on 127.0.0.1; 0.0.0.0 without a password is refused). Stored as plain text in settings; prefer a long random value."
+          "scope": "machine",
+          "markdownDescription": "Basic-auth password for the extension-owned server. Empty = no auth (only safe on 127.0.0.1; 0.0.0.0 without a password is refused). Stored as plain text in machine-scoped settings (not synced); prefer a long random value."
         },
         "opencode2.server.listenCors": {
           "type": "array",
@@ -628,11 +661,13 @@
             "type": "string"
           },
           "default": [],
-          "description": "Additional CORS origins to allow on the extension-owned server (e.g. http://localhost:5173)."
+          "scope": "machine",
+          "description": "Additional CORS origins to allow on the extension-owned server (exact origins such as http://localhost:5173). Wildcards are not accepted."
         },
         "opencode2.server.listenTunnel": {
           "type": "boolean",
           "default": false,
+          "scope": "machine",
           "markdownDescription": "Publish the companion through a public `https://<id>.opentunnel.xyz` URL (OpenCode's blind-TLS tunnel), so the phone reaches it from any network with no VPN app. Off by default. TLS terminates locally, so the relay never sees the private key or plaintext, but the URL is public: anyone you share it with can reach the service, and only the companion password gates it. The public relay needs nothing installed on the phone, but its latency depends on your distance from OpenCode's relay, so Tailscale (when installed) or a local address is usually faster. Requires `opencode2.server.listenEnabled`."
         },
         "opencode2.server.startAtLogin": {
@@ -653,14 +688,14 @@
     "notices": "node scripts/gen-third-party-notices.mjs",
     "release": "node scripts/release.mjs",
     "format": "prettier --write .",
-    "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node scripts/gen-third-party-notices.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/prune-vsix.mjs"
+    "package": "node -e \"require('fs').mkdirSync('vsix',{recursive:true})\" && npm run build && node scripts/prune-systray.mjs && node scripts/gen-third-party-notices.mjs && node -e \"const v=require('./package.json').version; require('child_process').execSync(`npx --yes @vscode/vsce package -o vsix/opencode2-vscode-gui-${v}.vsix`,{stdio:'inherit'})\" && node scripts/check-vsix-contents.mjs && node scripts/prune-vsix.mjs"
   },
   "dependencies": {
     "@opencode/client": "2.7.0",
     "@opentunnel/client": "^0.4.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "dompurify": "^3.4.14",
+    "dompurify": "^3.5.3",
     "effect": "4.0.2",
     "marked": "^18.0.10",
     "qrcode-generator": "^2.0.4",
@@ -679,7 +714,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/vscode": "1.96.0",
     "esbuild": "^0.25.11",
-    "happy-dom": "^20.14.5",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.5.0",
     "tsx": "^4.23.12",
     "typescript": "^5.9.3"

@@ -79,6 +79,8 @@ export const VOICE_MODELS_PATH = "/opencode2/voice/models";
  * accepted as one.
  */
 export const VOICE_TOKEN_HEADER = "x-opencode2-voice";
+/** Header carrying the per-session callback capability returned by `/session`. */
+export const VOICE_CALLBACK_HEADER = "x-opencode2-voice-callback";
 
 /** A token is minted for one call, so it does not need to outlive one. */
 export const VOICE_TOKEN_TTL_MS = 10 * 60 * 1000;

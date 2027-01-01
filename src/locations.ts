@@ -109,7 +109,27 @@ export function wellKnownCliLocations(
  * the host's own shell.
  */
 export function pathProbeCommand(name: string): string {
-  return `command -v ${name}`;
+  // Quote the name as one POSIX shell word. A configured `opencode2.cliPath`
+  // used to be interpolated raw, so `x; payload #` ran as a shell command on
+  // macOS/Linux. Single quotes preserve every metacharacter literally; the
+  // `'\''` escape keeps an embedded single quote inside the same word.
+  return `command -v ${posixShellQuote(name)}`;
+}
+
+/** Quote one value as a single POSIX shell word (literal, never expanded). */
+export function posixShellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * True for a UNC/network path (`\\server\share`, `//server/share`). Windows
+ * touches the remote host during `statSync`/execution, leaking the user's
+ * NetNTLM hash and running an attacker-hosted binary. Never resolve a
+ * configured CLI from a network path.
+ */
+export function isRemoteCliPath(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.startsWith("\\\\") || trimmed.startsWith("//");
 }
 
 /**

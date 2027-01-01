@@ -24,6 +24,11 @@ class RpcClient {
   constructor() {
     this.api = acquireVsCodeApi();
     window.addEventListener("message", (event) => {
+      // Defense in depth: ignore a synthetic message whose known source is a
+      // different window. Accept the parent frame (the usual VS Code host
+      // delivery), the same window (relays that re-post locally) and a missing
+      // source (tests/harnesses), so legitimate host messages are never dropped.
+      if (event.source && event.source !== window && event.source !== window.parent) return;
       const data: unknown = event.data;
       if (!data || typeof data !== "object") return;
       if (isRpcResult(data)) {

@@ -302,6 +302,11 @@ export interface CliInstallOption {
  * branch), so the package's postinstall can replace the existing binary.
  */
 export function npmInstallCommand(version: string): string {
+  // Validate here too, not only at the call site: this string goes to a
+  // terminal/shell, and the helper is exported.
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+    throw new Error(`npmInstallCommand: invalid version '${version}'`);
+  }
   return `npm install -g --force ${CLI_PACKAGE}@${version}`;
 }
 

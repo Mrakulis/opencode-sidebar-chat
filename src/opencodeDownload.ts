@@ -128,6 +128,20 @@ export function extractArgv(
     : ["-xf", archive, "-C", directory];
 }
 
+/** List argv, run before extraction so traversal entries can be refused. */
+export function listArgv(archive: string, platform: NodeJS.Platform): string[] {
+  return platform === "linux" ? ["-tzf", archive] : ["-tf", archive];
+}
+
+/** Reject absolute, drive-letter, UNC and `..` archive member paths. */
+export function isSafeArchiveEntry(entry: string): boolean {
+  const value = entry.trim();
+  if (!value || value.includes("\0")) return false;
+  if (value.startsWith("/") || value.startsWith("\\") || /^[A-Za-z]:/.test(value)) return false;
+  const segments = value.replace(/\\/g, "/").split("/");
+  return !segments.some((segment) => segment === "..");
+}
+
 export interface CommandResult {
   ok: boolean;
   /** Failure text (stderr trimmed to the last few lines), empty on success. */
@@ -170,13 +184,37 @@ export function downloadArtifact(
   input: { url: string; destination: string; runner?: CommandRunner; timeoutMs?: number },
   platform: NodeJS.Platform = process.platform,
 ): Promise<CommandResult> {
+  const url = input.url.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return Promise.resolve({ ok: false, detail: "invalid download URL" });
+  }
+  if (parsed.protocol !== "https:") {
+    return Promise.resolve({ ok: false, detail: "download URL must use https" });
+  }
   const run = input.runner ?? defaultCommandRunner;
   // -f fails on an HTTP error instead of saving an error page as the archive,
   // -L follows the /files/bin redirect, -sS keeps the output quiet but the
-  // error readable, and --retry 2 rides out a single reset.
+  // error readable, and --retry 2 rides out a single reset. Pin curl to HTTPS
+  // on the initial request and every redirect, and cap redirect hops.
   return run(
     platform === "win32" ? "curl.exe" : "curl",
-    ["-fsSL", "--retry", "2", "-o", input.destination, input.url],
+    [
+      "-fsSL",
+      "--proto",
+      "=https",
+      "--proto-redir",
+      "=https",
+      "--max-redirs",
+      "5",
+      "--retry",
+      "2",
+      "-o",
+      input.destination,
+      url,
+    ],
     input.timeoutMs ?? 300_000,
   );
 }
@@ -396,6 +434,17 @@ export async function installArtifactCli(
       platform,
     );
     if (!download.ok) return { ok: false, detail: download.detail };
+    const listing = await runner("tar", listArgv(archive, platform), 60_000);
+    if (!listing.ok) {
+      return { ok: false, detail: `could not unpack the download: ${listing.detail}` };
+    }
+    const entries = (listing.output ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (entries.some((entry) => !isSafeArchiveEntry(entry))) {
+      return { ok: false, detail: "refusing an archive with an unsafe entry path" };
+    }
     const extract = await runner("tar", extractArgv(archive, directory, platform), 120_000);
     if (!extract.ok)
       return { ok: false, detail: `could not unpack the download: ${extract.detail}` };

@@ -251,7 +251,7 @@ export abstract class WebviewHost {
      URL.createObjectURL(file), and a CSP without it silently renders every
      fresh attachment as an empty box until the host round trip answers. -->
 <meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: blob:; media-src data: blob:; font-src ${webview.cspSource} data:;" />
+  content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: blob:; media-src data: blob:; font-src ${webview.cspSource} data:; form-action 'none'; base-uri 'none';" />
 <link rel="stylesheet" href="${styles}" />
 <link rel="stylesheet" href="${xtermStyles}" />
 <title>OpenCode</title>

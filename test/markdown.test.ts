@@ -20,6 +20,12 @@ describe("renderMarkdown", () => {
     assert.doesNotMatch(renderMarkdown('<div onerror="alert(2)">x</div>'), /onerror/i);
   });
 
+  it("strips inline style attributes from markdown HTML", () => {
+    const html = renderMarkdown('<div style="position:fixed;inset:0;z-index:9999">click</div>');
+    assert.ok(!/style\s*=/i.test(html), html);
+    assert.match(html, /click/);
+  });
+
   it("escapes diff content lines instead of treating them as markup", () => {
     const html = renderMarkdown("```diff\n--- a\n+++ b\n-<b>old</b>\n+<i>new</i>\n```");
     assert.match(html, /diff-line del/);

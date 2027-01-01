@@ -53,7 +53,7 @@ export function composeImageDiffHtml(entries: readonly ImageDiffEntry[], title?:
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; form-action 'none'; base-uri 'none'" />
 <title>${escapeHtml(heading)}</title>
 <style>
   :root { color-scheme: light dark; }

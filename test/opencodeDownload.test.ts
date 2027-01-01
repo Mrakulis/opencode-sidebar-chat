@@ -9,6 +9,7 @@ import {
   artifactUrl,
   cliBinaryName,
   cliInstallDir,
+  downloadArtifact,
   extractArgv,
   findCliBinary,
   installArtifactCli,
@@ -44,7 +45,10 @@ describe("artifactTarget", () => {
   });
 
   it("uses zip on Windows and macOS and tar.gz on Linux", () => {
-    assert.equal(artifactFileName(target({ platform: "win32", avx2: true })!), "opencode-win32-x64.zip");
+    assert.equal(
+      artifactFileName(target({ platform: "win32", avx2: true })!),
+      "opencode-win32-x64.zip",
+    );
     assert.equal(
       artifactFileName(target({ platform: "darwin", arch: "arm64" })!),
       "opencode-darwin-arm64.zip",
@@ -74,7 +78,12 @@ describe("artifactUrl", () => {
 
 describe("extractArgv", () => {
   it("needs -z for the GNU tar Linux ships", () => {
-    assert.deepEqual(extractArgv("a.tar.gz", "/tmp/x", "linux"), ["-xzf", "a.tar.gz", "-C", "/tmp/x"]);
+    assert.deepEqual(extractArgv("a.tar.gz", "/tmp/x", "linux"), [
+      "-xzf",
+      "a.tar.gz",
+      "-C",
+      "/tmp/x",
+    ]);
   });
 
   it("uses the compression-agnostic form for bsdtar, which reads zip", () => {
@@ -138,7 +147,15 @@ describe("isUnderNpmGlobal", () => {
   });
 
   it("leaves other package managers and layouts alone", () => {
-    const pnpm = path.join(os.tmpdir(), "pnpm-store", "node_modules", "@opencode", "cli", "bin", "opencode");
+    const pnpm = path.join(
+      os.tmpdir(),
+      "pnpm-store",
+      "node_modules",
+      "@opencode",
+      "cli",
+      "bin",
+      "opencode",
+    );
     assert.equal(isUnderNpmGlobal(pnpm, prefix), false);
     const binShim = path.join(prefix, "opencode.exe");
     assert.equal(isUnderNpmGlobal(binShim, prefix), false);
@@ -147,7 +164,10 @@ describe("isUnderNpmGlobal", () => {
   });
 
   it("answers false when npm has no prefix", () => {
-    assert.equal(isUnderNpmGlobal(path.join(prefix, "node_modules", "@opencode", "cli", "bin"), undefined), false);
+    assert.equal(
+      isUnderNpmGlobal(path.join(prefix, "node_modules", "@opencode", "cli", "bin"), undefined),
+      false,
+    );
   });
 });
 
@@ -166,6 +186,8 @@ describe("installArtifactCli", () => {
         return input.download ?? { ok: true, detail: "" };
       }
       if (program === "tar") {
+        // The pre-extraction listing answers entries; extraction creates files.
+        if (args[0]?.startsWith("-t")) return { ok: true, detail: "", output: "" };
         if (input.extract) return input.extract;
         const directory = args[args.indexOf("-C") + 1];
         if (input.layout !== "none" && directory) {
@@ -205,7 +227,9 @@ describe("installArtifactCli", () => {
     const curl = calls.find((call) => call[0] === "curl");
     assert.ok(curl, "curl ran");
     assert.ok(
-      curl.some((arg) => arg.includes("opencode.ai/update/api/latest/cli/opencode/opencode-linux-x64.tar.gz")),
+      curl.some((arg) =>
+        arg.includes("opencode.ai/update/api/latest/cli/opencode/opencode-linux-x64.tar.gz"),
+      ),
       curl.join(" "),
     );
     fs.rmSync(dir, { recursive: true, force: true });
@@ -242,7 +266,10 @@ describe("installArtifactCli", () => {
     assert.equal(result.ok, true, result.detail);
     assert.equal(result.binary, path.join(dir, ".opencode", "bin", "opencode.exe"));
     // No proven AVX2, so the baseline zip, which runs on every x64 CPU.
-    assert.ok(calls[0]?.some((arg) => arg.endsWith("opencode-win32-x64-baseline.zip")), calls[0]?.join(" "));
+    assert.ok(
+      calls[0]?.some((arg) => arg.endsWith("opencode-win32-x64-baseline.zip")),
+      calls[0]?.join(" "),
+    );
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -264,6 +291,44 @@ describe("installArtifactCli", () => {
     assert.match(result.detail, /Connection reset by peer/);
     assert.equal(fs.existsSync(path.join(dir, ".opencode", "bin", "opencode")), false);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses archive entries that escape the extraction directory", async () => {
+    const calls: string[][] = [];
+    const dir = home();
+    const runner: CommandRunner = async (program, args) => {
+      calls.push([program, ...args]);
+      if (program === "curl") return { ok: true, detail: "" };
+      if (program === "tar" && args[0]?.startsWith("-t"))
+        return { ok: true, detail: "", output: "../evil\npackage/bin/opencode\n" };
+      return { ok: true, detail: "" };
+    };
+    const result = await installArtifactCli({
+      platform: "linux",
+      home: dir,
+      host: { arch: "x64" },
+      probeAvx2: async () => true,
+      probeMusl: async () => false,
+      runner,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /unsafe entry path/);
+    assert.equal(
+      calls.some((call) => call[0] === "tar" && call[1]?.startsWith("-x")),
+      false,
+      "extraction must not run after an unsafe listing",
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a non-https download URL", async () => {
+    const result = await downloadArtifact({
+      url: "http://example.invalid/opencode.tar.gz",
+      destination: "unused",
+      runner: async () => ({ ok: true, detail: "" }),
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /https/i);
   });
 
   it("reports an archive that cannot be unpacked", async () => {

@@ -28,6 +28,8 @@ import { ptySocketUrl, type PtySocket } from "./ptyBridge";
 
 /** Retained output per channel. Older bytes fall off the front (`dropped`). */
 export const PTY_BUFFER_BYTES = 256 * 1024;
+/** Cap on concurrent terminal channels so one client cannot exhaust memory/sockets. */
+export const PTY_MAX_CHANNELS = 32;
 /** A channel with no reader and no input for this long is closed. */
 export const PTY_IDLE_MS = 15 * 60_000;
 /** How long one read waits for new output before returning what it has. */
@@ -56,6 +58,8 @@ export interface PtyChannelDeps {
   /** Overrides for tests. */
   bufferBytes?: number;
   idleMs?: number;
+  /** Maximum concurrent channels (default `PTY_MAX_CHANNELS`). */
+  maxChannels?: number;
   /** Reaper cadence in ms; 0 disables the timer (tests sweep by hand). */
   reapIntervalMs?: number;
   now?: () => number;
@@ -263,12 +267,17 @@ class Channel {
 export class PtyChannelRegistry {
   private readonly channels = new Map<string, Channel>();
   /** In-flight attach per pty, so two callers share one upstream socket. */
-  private readonly attaching = new Map<string, Promise<{ ok: true } | { ok: false; error: string }>>();
+  private readonly attaching = new Map<
+    string,
+    Promise<{ ok: true } | { ok: false; error: string }>
+  >();
   private reapTimer?: ReturnType<typeof setInterval>;
   private readonly now: () => number;
+  private readonly maxChannels: number;
 
   constructor(private readonly deps: PtyChannelDeps) {
     this.now = deps.now ?? (() => Date.now());
+    this.maxChannels = deps.maxChannels ?? PTY_MAX_CHANNELS;
   }
 
   get activeCount(): number {
@@ -295,6 +304,9 @@ export class PtyChannelRegistry {
     if (existing?.socket) return { ok: true };
     const inFlight = this.attaching.get(ptyID);
     if (inFlight) return inFlight;
+    if (!existing && this.channels.size + this.attaching.size >= this.maxChannels) {
+      return { ok: false, error: "too many terminal channels" };
+    }
     const run = this.attachOnce(ptyID).finally(() => {
       if (this.attaching.get(ptyID) === run) this.attaching.delete(ptyID);
     });
