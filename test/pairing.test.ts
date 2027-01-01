@@ -6,7 +6,10 @@ import {
   PAIR_PATH,
   PAIR_TOKEN_TTL_MS,
   pairToken,
+  pairTokenDeviceId,
+  pairTokenForDevice,
   pairUrl,
+  parsePairToken,
   verifyPairToken,
 } from "../src/pairing";
 
@@ -65,6 +68,24 @@ describe("pairing token", () => {
     for (const bad of ["", "abc", "no-dot", "12.", ".sig", "x.sig", "12.zz"]) {
       assert.equal(verifyPairToken(bad, "secret", now), false);
     }
+  });
+
+  it("carries a device id in new tokens while still verifying legacy tokens", () => {
+    const deviceId = "0123456789abcdef0123456789abcdef";
+    const deviceToken = pairTokenForDevice("secret", deviceId, now);
+    assert.equal(verifyPairToken(deviceToken, "secret", now), true);
+    assert.equal(verifyPairToken(deviceToken, "other", now), false);
+    assert.equal(pairTokenDeviceId(deviceToken), deviceId);
+    assert.equal(pairTokenDeviceId(pairToken("secret", now)), undefined);
+    assert.deepEqual(parsePairToken(deviceToken)?.deviceId, deviceId);
+    assert.equal(
+      verifyPairToken(
+        pairTokenForDevice("secret", deviceId, now),
+        "secret",
+        now + PAIR_TOKEN_TTL_MS + 1000,
+      ),
+      false,
+    );
   });
 });
 

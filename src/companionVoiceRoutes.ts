@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type * as http from "node:http";
 import { BodyTooLargeError, jsonResponder, readJsonBody, requireMethod } from "./companionHttp";
 import type { CompanionLogger } from "./companionCore";
@@ -496,10 +496,46 @@ export async function serveVoiceRoute(
   send(200, { ok: true });
 }
 
+/** CSP hashes for the inline script blocks in a static page (no 'unsafe-inline'). */
+export function inlineScriptHashes(html: string): string[] {
+  const hashes: string[] = [];
+  const script = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = script.exec(html)) !== null) {
+    const attrs = match[1] ?? "";
+    if (/\bsrc\s*=/i.test(attrs)) continue;
+    const body = match[2] ?? "";
+    hashes.push(`'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`);
+  }
+  return hashes;
+}
+
+/**
+ * CSP for the voice/dictation browser page. The inline bootstrap is allowed by
+ * hash instead of `'unsafe-inline'`; `blob:` remains for the page's own inline
+ * AudioWorklet module. Connections are limited to the companion itself, TLS
+ * provider endpoints, and loopback development endpoints.
+ */
+export function voicePageCsp(html: string): string {
+  const scripts = [...inlineScriptHashes(html), "blob:"].join(" ");
+  return [
+    "default-src 'none'",
+    `script-src ${scripts}`,
+    "worker-src blob:",
+    "style-src 'unsafe-inline'",
+    "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
+    "media-src 'self' blob: data:",
+    "img-src data: blob:",
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join("; ");
+}
+
 /**
  * The page itself. Read from disk on every load so an updated extension serves
  * the updated page without a restart, and guarded by a CSP that allows the
- * inline script and the provider connections the page needs, and nothing else.
+ * inline script by hash and the provider connections the page needs.
  */
 async function serveVoicePage(
   deps: VoiceRouteDeps,
@@ -515,12 +551,7 @@ async function serveVoicePage(
       // The token rides in the URL, so keep it out of every other origin's logs.
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        // `blob:` is for the page's own inline AudioWorklet module (microphone
-        // capture), which a blob URL is the only way to load without shipping a
-        // second asset. The page already runs inline script, so this widens
-        // nothing that `'unsafe-inline'` had not already allowed.
-        "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src *; media-src *; img-src data: blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+      "Content-Security-Policy": voicePageCsp(html),
     });
     res.end(html);
   } catch (error) {

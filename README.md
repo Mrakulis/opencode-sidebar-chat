@@ -156,7 +156,7 @@ The Android client is **OC2 Companion**, a paid app: the phone features are incl
 
 `server.listenGlobal` keeps it running (with a tray icon) after VS Code closes, and `server.startAtLogin` brings it up when you log in. Both are off by default.
 
-A LAN bind is plain HTTP, so usernames, passwords, tokens, files and terminal input cross the local network unencrypted. Use the public tunnel or Tailscale when you need an encrypted path, and prefer a long random password: the login endpoint is reachable from wherever the companion is reachable. The companion password, bind, tunnel and CORS settings, the CLI path and the permission mode are machine-scoped and cannot be overridden by a workspace's `.vscode/settings.json`.
+A LAN bind is plain HTTP, so usernames, passwords, tokens, files and terminal input cross the local network unencrypted. Use the public tunnel or Tailscale when you need an encrypted path, and prefer a long random password: the login endpoint is reachable from wherever the companion is reachable. The companion password is stored in VS Code's secret storage; the bind, tunnel and CORS settings, the CLI path and the permission mode are machine-scoped and cannot be overridden by a workspace's `.vscode/settings.json`. With no password set, loopback access uses a private local token and LAN or tunnel access still requires a real password.
 
 ## Voice sessions (optional)
 

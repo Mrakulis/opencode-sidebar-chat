@@ -31,6 +31,7 @@ import {
   type AttachmentPreviewResult,
 } from "./attachmentPreview";
 import { DiffPreviewDocs, type WireFileDiff } from "./diffDocs";
+import { pathWithinRoots } from "./hostPaths";
 import { WorkingDiffDocs } from "./workingDiffDocs";
 import {
   planWorkingChanges,
@@ -73,7 +74,7 @@ import type { ExtensionServer } from "./extensionServer";
 import type { CompanionHostSupervisor } from "./companionHost";
 import type { AutostartManager } from "./autostartManager";
 import { autostartActions, describeAutostart } from "./companionAutostart";
-import { readListenConfig, readListenGlobal } from "./extensionServer";
+import { readListenConfig, readListenGlobal, writeCompanionPassword } from "./extensionServer";
 import { isWeakCompanionPassword, validateCorsEntries } from "./companionSecurity";
 import { validateTerminalCommand } from "./terminalCommand";
 import {
@@ -160,6 +161,29 @@ export function createRpcDispatcher(
   const diffPreview = new DiffPreviewDocs();
   const workingDiffDocs = new WorkingDiffDocs();
   const artifactPanel = new ArtifactPreviewPanel();
+
+  /** Roots the host file handlers may read/open without an explicit prompt. */
+  const hostPathRoots = (): string[] => {
+    const roots = new Set<string>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      if (folder.uri.scheme === "file") roots.add(folder.uri.fsPath);
+    }
+    const preferred = preferredDirectory();
+    if (preferred) roots.add(preferred);
+    roots.add(attachmentDir());
+    roots.add(assetCacheDir());
+    return [...roots];
+  };
+
+  /** Modal confirmation that shows the resolved absolute path (SEC-28). */
+  const confirmOutsideWorkspace = async (filePath: string, action: string): Promise<boolean> => {
+    const choice = await vscode.window.showWarningMessage(
+      `OpenCode wants to ${action} a path outside the workspace.`,
+      { modal: true, detail: filePath },
+      "Continue",
+    );
+    return choice === "Continue";
+  };
 
   const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
   const IMAGE_MIME_BY_EXT: Record<string, string> = {
@@ -493,8 +517,9 @@ export function createRpcDispatcher(
     // to know whether one is set (it never renders the old value). The password
     // is write-only through `companion.update`.
     const { password, ...publicConfig } = cfg;
-    const passwordSet = password.length > 0;
-    const passwordWeak = isWeakCompanionPassword(password);
+    const passwordSet = !cfg.generatedPassword && password.length > 0;
+    const passwordWeak = !cfg.generatedPassword && isWeakCompanionPassword(password);
+    const loopbackTokenActive = cfg.generatedPassword === true;
     const startAtLogin = vscode.workspace
       .getConfiguration("opencode2")
       .get<boolean>("server.startAtLogin", false);
@@ -505,6 +530,7 @@ export function createRpcDispatcher(
         config: publicConfig,
         passwordSet,
         passwordWeak,
+        loopbackTokenActive,
         url: companion?.url ?? st.dialUrls[0]?.url,
         ...st,
         startAtLogin,
@@ -519,6 +545,7 @@ export function createRpcDispatcher(
       config: publicConfig,
       passwordSet,
       passwordWeak,
+      loopbackTokenActive,
       url: companion?.url,
       running: companion?.isRunning ?? false,
       startAtLogin,
@@ -1036,7 +1063,24 @@ export function createRpcDispatcher(
       await fs.promises.writeFile(plan.path, content, "utf8");
       return true;
     },
-    "file.read": (p) => api.fileRead(str(p, "path")),
+    "file.read": (p) => {
+      const filePath = str(p, "path");
+      if (path.isAbsolute(filePath)) {
+        if (!pathWithinRoots(filePath, hostPathRoots())) {
+          throw new Error("rpc: refusing to read a path outside the workspace");
+        }
+      } else {
+        const normalized = path.normalize(filePath);
+        if (
+          normalized === ".." ||
+          normalized.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(normalized)
+        ) {
+          throw new Error("rpc: refusing to read a path outside the workspace");
+        }
+      }
+      return api.fileRead(filePath);
+    },
     "commands.list": () => api.commands(),
     "skills.list": () => api.skills(),
     /**
@@ -1816,7 +1860,7 @@ export function createRpcDispatcher(
       const dir = optStr(p, "directory");
       return api.shellGet(str(p, "id"), dir ? canonicalizeDirectory(dir) : undefined);
     },
-    "shell.create": (p) => {
+    "shell.create": async (p) => {
       const dir = optStr(p, "directory");
       const cwd = optStr(p, "cwd");
       const rawTimeout = p.timeoutMs as unknown;
@@ -1824,8 +1868,14 @@ export function createRpcDispatcher(
         typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
           ? Math.min(Math.max(rawTimeout, 1_000), 3_600_000)
           : undefined;
+      const resolvedCwd = cwd ? canonicalizeDirectory(cwd) : undefined;
+      if (resolvedCwd && !pathWithinRoots(resolvedCwd, hostPathRoots())) {
+        if (!(await confirmOutsideWorkspace(resolvedCwd, "run a shell in"))) {
+          throw new Error("rpc: shell working directory cancelled");
+        }
+      }
       return api.shellCreate(str(p, "command"), {
-        ...(cwd ? { cwd: canonicalizeDirectory(cwd) } : {}),
+        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(dir ? { directory: canonicalizeDirectory(dir) } : {}),
       });
@@ -1840,7 +1890,7 @@ export function createRpcDispatcher(
     },
     // -- terminal (pty) --------------------------------------------------------
     "pty.list": () => api.ptyList(),
-    "pty.create": (p) => {
+    "pty.create": async (p) => {
       const command = optStr(p, "command");
       const title = optStr(p, "title");
       const cwd = optStr(p, "cwd");
@@ -1848,10 +1898,16 @@ export function createRpcDispatcher(
       const args = Array.isArray(rawArgs)
         ? rawArgs.filter((a): a is string => typeof a === "string")
         : undefined;
+      const resolvedCwd = cwd ? canonicalizeDirectory(cwd) : undefined;
+      if (resolvedCwd && !pathWithinRoots(resolvedCwd, hostPathRoots())) {
+        if (!(await confirmOutsideWorkspace(resolvedCwd, "open a terminal in"))) {
+          throw new Error("rpc: terminal working directory cancelled");
+        }
+      }
       return api.ptyCreate({
         ...(command ? { command } : {}),
         ...(args && args.length > 0 ? { args } : {}),
-        ...(cwd ? { cwd: canonicalizeDirectory(cwd) } : {}),
+        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
         ...(title ? { title } : {}),
       });
     },
@@ -2553,6 +2609,11 @@ export function createRpcDispatcher(
         const joined = path.join(base, filePart);
         uri = vscode.Uri.file(joined);
       }
+      if (!pathWithinRoots(uri.fsPath, hostPathRoots())) {
+        if (!(await confirmOutsideWorkspace(uri.fsPath, "open"))) {
+          throw new Error("rpc: open cancelled");
+        }
+      }
       // try to open, reveal line
       const doc = await vscode.workspace.openTextDocument(uri);
       const editor = await vscode.window.showTextDocument(doc, {
@@ -2823,6 +2884,9 @@ export function createRpcDispatcher(
         if (uri.scheme !== "file") return { kind: "none", reason: "remote" };
         filePath = uri.fsPath;
       }
+      if (!pathWithinRoots(filePath, hostPathRoots())) {
+        return { kind: "none", reason: "outside-workspace", path: filePath };
+      }
       let stat: fs.Stats;
       try {
         stat = await fs.promises.stat(filePath);
@@ -2873,6 +2937,14 @@ export function createRpcDispatcher(
   /** Companion server status/autostart/update and the mobile reminder. */
   const companionHandlers: HandlerMap = {
     "companion.status": async () => companionPayload(),
+    "companion.devices": async () => ({ devices: companion?.pairedDevices() ?? [] }),
+    "companion.revokeDevice": async (p) => {
+      if (!companion) throw new Error("companion server not available");
+      const id = str(p, "id");
+      if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("invalid device id");
+      const revoked = companion.revokePairedDevice(id);
+      return { revoked, devices: companion.pairedDevices() };
+    },
     "companion.pair": async () => {
       const cfg = readListenConfig();
       // Global mode runs the companion detached, so mint inside that process
@@ -2914,9 +2986,11 @@ export function createRpcDispatcher(
         if (typeof p.username !== "string") throw new Error("username must be string");
         writes.push(["server.listenUsername", p.username]);
       }
+      let passwordChange: string | undefined;
       if (p.password !== undefined) {
         if (typeof p.password !== "string") throw new Error("password must be string");
-        writes.push(["server.listenPassword", p.password]);
+        // Stored in SecretStorage, never in settings (SEC-04).
+        passwordChange = p.password;
       }
       if (p.cors !== undefined) {
         if (!Array.isArray(p.cors) || !p.cors.every((x) => typeof x === "string"))
@@ -2972,6 +3046,7 @@ export function createRpcDispatcher(
         }
       };
       for (const [key, value] of writes) await tryUpdate(key, value);
+      if (passwordChange !== undefined) await writeCompanionPassword(passwordChange);
       // Exactly one home may own the port, and only `syncServers` (which mirrors
       // `syncExtensionServer()` in extension.ts) knows which. Starting the
       // in-process listener here unconditionally is what left a window's

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -172,17 +173,67 @@ describe("isUnderNpmGlobal", () => {
 });
 
 describe("installArtifactCli", () => {
-  /** A runner that "downloads" nothing and "unpacks" the layout we expect. */
+  const FAKE_ARCHIVE = Buffer.from("fake archive bytes");
+  const FAKE_DIGEST = createHash("sha256").update(FAKE_ARCHIVE).digest("hex");
+
+  function manifestFiles(
+    digest = FAKE_DIGEST,
+    size = FAKE_ARCHIVE.length,
+  ): Record<string, unknown> {
+    const files: Record<string, unknown> = {};
+    for (const platform of ["linux", "darwin", "win32"] as const) {
+      for (const arch of ["x64", "arm64"] as const) {
+        for (const baseline of [false, true]) {
+          for (const musl of [false, true]) {
+            const target = artifactTarget({
+              platform,
+              arch,
+              avx2: !baseline,
+              musl,
+            });
+            if (!target) continue;
+            files[artifactFileName(target)] = { sha256: digest, size };
+          }
+        }
+      }
+    }
+    return files;
+  }
+
+  function manifestOutput(input: {
+    manifestSha256?: string;
+    manifestFail?: boolean;
+    manifestSize?: number;
+  }): { ok: boolean; detail: string; output?: string } {
+    if (input.manifestFail) return { ok: false, detail: "curl: (6) Could not resolve host" };
+    return {
+      ok: true,
+      detail: "",
+      output: JSON.stringify({
+        metadata: { files: manifestFiles(input.manifestSha256, input.manifestSize) },
+      }),
+    };
+  }
+
+  /** A runner that "downloads" bytes and "unpacks" the layout we expect. */
   function fakeRunner(input: {
     platform: NodeJS.Platform;
     layout?: "package" | "flat" | "none";
     download?: { ok: boolean; detail: string };
     extract?: { ok: boolean; detail: string };
+    manifestSha256?: string;
+    manifestFail?: boolean;
+    manifestSize?: number;
     calls: string[][];
   }): CommandRunner {
     return async (program, args) => {
       input.calls.push([program, ...args]);
       if (program === "curl" || program === "curl.exe") {
+        if (!args.includes("-o")) return manifestOutput(input);
+        if (!input.download) {
+          const destination = args[args.indexOf("-o") + 1];
+          if (destination) fs.writeFileSync(destination, FAKE_ARCHIVE);
+        }
         return input.download ?? { ok: true, detail: "" };
       }
       if (program === "tar") {
@@ -218,14 +269,19 @@ describe("installArtifactCli", () => {
       probeVersion: async () => "2.2.0",
       runner: fakeRunner({ platform: "linux", calls }),
     });
+    assert.ok(result.ok);
     assert.equal(result.ok, true, result.detail);
     assert.equal(result.version, "2.2.0");
     const binary = path.join(dir, ".opencode", "bin", "opencode");
     assert.equal(result.binary, binary);
     assert.equal(fs.readFileSync(binary, "utf8"), "binary");
-    // Downloaded from the update service, not the npm registry.
-    const curl = calls.find((call) => call[0] === "curl");
-    assert.ok(curl, "curl ran");
+    // The manifest and then the build are both fetched from the update service.
+    assert.ok(
+      calls.some((call) => call[0] === "curl" && !call.includes("-o")),
+      "manifest curl ran",
+    );
+    const curl = calls.find((call) => call[0] === "curl" && call.includes("-o"));
+    assert.ok(curl, "download curl ran");
     assert.ok(
       curl.some((arg) =>
         arg.includes("opencode.ai/update/api/latest/cli/opencode/opencode-linux-x64.tar.gz"),
@@ -266,9 +322,12 @@ describe("installArtifactCli", () => {
     assert.equal(result.ok, true, result.detail);
     assert.equal(result.binary, path.join(dir, ".opencode", "bin", "opencode.exe"));
     // No proven AVX2, so the baseline zip, which runs on every x64 CPU.
+    const download = calls.find(
+      (call) => (call[0] === "curl" || call[0] === "curl.exe") && call.includes("-o"),
+    );
     assert.ok(
-      calls[0]?.some((arg) => arg.endsWith("opencode-win32-x64-baseline.zip")),
-      calls[0]?.join(" "),
+      download?.some((arg) => arg.endsWith("opencode-win32-x64-baseline.zip")),
+      download?.join(" "),
     );
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -298,7 +357,12 @@ describe("installArtifactCli", () => {
     const dir = home();
     const runner: CommandRunner = async (program, args) => {
       calls.push([program, ...args]);
-      if (program === "curl") return { ok: true, detail: "" };
+      if (program === "curl") {
+        if (!args.includes("-o")) return manifestOutput({});
+        const destination = args[args.indexOf("-o") + 1];
+        if (destination) fs.writeFileSync(destination, FAKE_ARCHIVE);
+        return { ok: true, detail: "" };
+      }
       if (program === "tar" && args[0]?.startsWith("-t"))
         return { ok: true, detail: "", output: "../evil\npackage/bin/opencode\n" };
       return { ok: true, detail: "" };
@@ -317,6 +381,52 @@ describe("installArtifactCli", () => {
       calls.some((call) => call[0] === "tar" && call[1]?.startsWith("-x")),
       false,
       "extraction must not run after an unsafe listing",
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a downloaded archive whose checksum does not match the manifest", async () => {
+    const calls: string[][] = [];
+    const dir = home();
+    const result = await installArtifactCli({
+      platform: "linux",
+      home: dir,
+      host: { arch: "x64" },
+      probeAvx2: async () => true,
+      probeMusl: async () => false,
+      runner: fakeRunner({
+        platform: "linux",
+        calls,
+        manifestSha256: "0".repeat(64),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /checksum/);
+    assert.equal(
+      calls.some((call) => call[0] === "tar" && call[1]?.startsWith("-x")),
+      false,
+      "extraction must not run after a checksum mismatch",
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fails closed when the release manifest cannot be fetched", async () => {
+    const calls: string[][] = [];
+    const dir = home();
+    const result = await installArtifactCli({
+      platform: "linux",
+      home: dir,
+      host: { arch: "x64" },
+      probeAvx2: async () => true,
+      probeMusl: async () => false,
+      runner: fakeRunner({ platform: "linux", calls, manifestFail: true }),
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /verify the download|manifest/i);
+    assert.equal(
+      calls.some((call) => call[0] === "curl" && call.includes("-o")),
+      false,
+      "download must not start without a checksum manifest",
     );
     fs.rmSync(dir, { recursive: true, force: true });
   });

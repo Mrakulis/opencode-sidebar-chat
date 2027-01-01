@@ -13,7 +13,12 @@ import { CompanionHostSupervisor } from "./companionHost";
 import { readDisabledMarker } from "./companionSettings";
 import { OpenCodeController } from "./controller";
 import { registerEditorActions } from "./editorActions";
-import { ExtensionServer, readListenConfig, readListenGlobal } from "./extensionServer";
+import {
+  ExtensionServer,
+  initCompanionSecurity,
+  readListenConfig,
+  readListenGlobal,
+} from "./extensionServer";
 import { Log } from "./log";
 import { NotificationService } from "./notifications";
 import { createRpcDispatcher, maybeNotifyMobileRelease, pruneAttachmentTemp } from "./rpc";
@@ -59,7 +64,8 @@ const LISTEN_SEEN_KEY = "companion.listen.lastSeen";
  */
 const COMPANION_RECONCILE_MS = 10 * 60 * 1000;
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  await initCompanionSecurity(context.secrets, context.globalStorageUri.fsPath);
   const log = new Log();
   const controller = new OpenCodeController(log, () => resolveCli(log));
   const extensionServer = new ExtensionServer(

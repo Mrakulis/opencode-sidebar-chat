@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import { before, describe, it } from "node:test";
 import { createRequire } from "node:module";
 import * as path from "node:path";
@@ -217,6 +219,47 @@ describe("rpc dispatcher", () => {
       const result = await dispatcher.handle({ type: "rpc", id: 1, method: method as RpcMethod });
       assert.equal(result.ok, false, method);
       assert.match(result.error ?? "", /Unknown rpc method/, method);
+    }
+  });
+
+  it("confines host file reads/previews and prompts before opening outside roots", async () => {
+    const { dispatcher } = setup();
+    const outside = path.join(os.tmpdir(), `oc2-outside-${process.pid}-${Date.now()}.txt`);
+    fs.writeFileSync(outside, "secret");
+    try {
+      const read = await dispatcher.handle({
+        type: "rpc",
+        id: 1,
+        method: "file.read",
+        params: { path: outside },
+      });
+      assert.equal(read.ok, false);
+      assert.match(read.error ?? "", /outside the workspace/);
+
+      const preview = await dispatcher.handle({
+        type: "rpc",
+        id: 2,
+        method: "attachment.preview",
+        params: { uri: outside },
+      });
+      assert.equal(preview.ok, true);
+      assert.deepEqual(preview.result, {
+        kind: "none",
+        reason: "outside-workspace",
+        path: outside,
+      });
+
+      // The stub's modal answer is undefined (cancel), so the open is refused.
+      const open = await dispatcher.handle({
+        type: "rpc",
+        id: 3,
+        method: "file.open",
+        params: { path: outside },
+      });
+      assert.equal(open.ok, false);
+      assert.match(open.error ?? "", /cancelled/);
+    } finally {
+      fs.rmSync(outside, { force: true });
     }
   });
 

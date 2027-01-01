@@ -54,7 +54,15 @@ import {
 import { readGoUsage as readHostGoUsage, GO_AUTH_ENTRY, GO_CONSOLE_INTEGRATION } from "./goUsage";
 import { prefixedApiUrl } from "./serviceCompat";
 import { OpenTunnelService, type OpenTunnel, type OpenTunnelFactory } from "./opentunnel";
-import { mintPairCode, pairToken, PAIR_CODE_TTL_MS, PAIR_PATH, verifyPairToken } from "./pairing";
+import {
+  mintPairCode,
+  pairTokenForDevice,
+  pairTokenDeviceId,
+  PAIR_CODE_TTL_MS,
+  PAIR_PATH,
+  verifyPairToken,
+} from "./pairing";
+import { PairDeviceStore, type PairedDevice } from "./pairDevices";
 import {
   createVoiceState,
   drainVoiceQueue,
@@ -177,6 +185,8 @@ export interface CompanionHostDeps {
   tunnelHome?: string;
   /** Builds the tunnel client. Overridable so tests need no SDK or network. */
   openTunnel?: OpenTunnelFactory;
+  /** Shared paired-device registry (file-backed in production, memory in tests). */
+  pairDeviceStore?: PairDeviceStore;
   /**
    * Reads the OpenCode Go account figures, for `GET /opencode2/usage/go`. The
    * phone cannot read the host's `auth.json`, so the companion answers this
@@ -716,8 +726,10 @@ export class CompanionServer {
   private readonly ptyChannels: PtyChannelRegistry;
   /** Per-source-IP failed Basic-auth limiter (process-local; one host owns the port). */
   private readonly authThrottle = new AuthThrottle();
+  private readonly deviceStore: PairDeviceStore;
 
   constructor(private readonly deps: CompanionHostDeps) {
+    this.deviceStore = deps.pairDeviceStore ?? new PairDeviceStore();
     // The daemon's pty is a WebSocket with no REST pair, so the companion owns
     // the socket and serves a resumable byte stream from it (ptyChannel.ts).
     this.ptyChannels = new PtyChannelRegistry({
@@ -956,8 +968,9 @@ export class CompanionServer {
       return;
     }
 
-    // Guard: 0.0.0.0 without password is refused
-    if (!isLoopback(cfg.hostname) && !cfg.password) {
+    // Guard: 0.0.0.0 without a user password is refused (an auto-generated
+    // loopback token only satisfies a loopback bind).
+    if (!isLoopback(cfg.hostname) && (!cfg.password || cfg.generatedPassword)) {
       const msg = `Extension server refused to bind ${cfg.hostname}:${cfg.port} without a password. Set opencode2.server.listenPassword or use 127.0.0.1`;
       this.deps.log.error(msg);
       this.deps.notify?.(msg);
@@ -966,7 +979,7 @@ export class CompanionServer {
     }
 
     // Guard: the public tunnel publishes even a loopback bind, so it needs a password too
-    if (cfg.tunnel && !cfg.password) {
+    if (cfg.tunnel && (!cfg.password || cfg.generatedPassword)) {
       const msg = `Extension server refused to enable the public tunnel without a password. Set opencode2.server.listenPassword or disable the tunnel`;
       this.deps.log.error(msg);
       this.deps.notify?.(msg);
@@ -976,7 +989,11 @@ export class CompanionServer {
 
     // Short passwords still work, but warn where a network attacker could guess
     // them; the drawer also shows this warning before the server is started.
-    if (isWeakCompanionPassword(cfg.password) && (!isLoopback(cfg.hostname) || cfg.tunnel)) {
+    if (
+      !cfg.generatedPassword &&
+      isWeakCompanionPassword(cfg.password) &&
+      (!isLoopback(cfg.hostname) || cfg.tunnel)
+    ) {
       this.deps.log.info(
         `companion password is shorter than the recommended ${MIN_COMPANION_PASSWORD_LENGTH} characters`,
       );
@@ -990,6 +1007,7 @@ export class CompanionServer {
       this.activeConfig.port === cfg.port &&
       this.activeConfig.username === cfg.username &&
       this.activeConfig.password === cfg.password &&
+      !!this.activeConfig.generatedPassword === !!cfg.generatedPassword &&
       JSON.stringify(this.activeConfig.cors) === JSON.stringify(cfg.cors)
     ) {
       // Same listener; still reconcile the tunnel so toggling it in settings
@@ -1066,7 +1084,9 @@ export class CompanionServer {
     this.startedAt = Date.now();
     this.adoptDialAddresses(cfg);
     this.deps.log.info(
-      `Extension server listening at ${url} (auth: ${cfg.password ? "password" : "none"})`,
+      `Extension server listening at ${url} (auth: ${
+        cfg.generatedPassword ? "local token" : cfg.password ? "password" : "none"
+      })`,
     );
     // Attach the public tunnel (if configured) only after a real bind: this
     // host owns the port, so it is the one that may claim the route.
@@ -1383,6 +1403,7 @@ export class CompanionServer {
     rawHost: string,
     tunneled: boolean,
     now: number,
+    label?: string,
   ): { token: string; url: string; username: string } | undefined {
     const cfg = this.activeConfig;
     if (!cfg) return undefined;
@@ -1390,12 +1411,25 @@ export class CompanionServer {
     if (!entry) return undefined;
     this.pairCodes.delete(code);
     if (entry.expiresAt <= now) return undefined;
+    const device = this.deviceStore.issue(now, label);
     this.deps.log.info("pairing: code redeemed");
     return {
-      token: pairToken(cfg.password, now),
+      token: pairTokenForDevice(cfg.password, device.id, now),
       url: `${tunneled ? "https" : "http"}://${rawHost}`,
       username: cfg.username,
     };
+  }
+
+  /** Devices currently paired (new-format tokens); legacy tokens are not listed. */
+  pairedDevices(now = Date.now()): PairedDevice[] {
+    return this.deviceStore.list(now);
+  }
+
+  /** Revoke one paired device; its token stops authenticating immediately. */
+  revokePairedDevice(id: string, now = Date.now()): boolean {
+    const revoked = this.deviceStore.revoke(id, now);
+    if (revoked) this.deps.log.info(`pairing: device revoked (${id})`);
+    return revoked;
   }
 
   /** The static password OR a valid pairing token may open the gate. */
@@ -1407,7 +1441,12 @@ export class CompanionServer {
     if (a.length === b.length && timingSafeEqual(a, b)) return true;
     const parsed = parseBasicAuth(auth);
     if (!parsed || parsed.username !== cfg.username) return false;
-    return verifyPairToken(parsed.password, cfg.password, Date.now());
+    const now = Date.now();
+    if (!verifyPairToken(parsed.password, cfg.password, now)) return false;
+    const deviceId = pairTokenDeviceId(parsed.password);
+    // Legacy `<exp>.<hmac>` tokens have no device id and stay valid until expiry
+    // or a password change. New tokens must still be in the active registry.
+    return deviceId === undefined || this.deviceStore.isActive(deviceId, now);
   }
 
   private async doStop(): Promise<void> {
@@ -1525,7 +1564,9 @@ export class CompanionServer {
       const rawHost = (req.headers.host ?? "").trim();
       const tunneled =
         !!this.tunnelHost && hostHeader.toLowerCase() === this.tunnelHost.toLowerCase();
-      const redeemed = this.redeemPair(code, rawHost, tunneled, Date.now());
+      const userAgent =
+        typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
+      const redeemed = this.redeemPair(code, rawHost, tunneled, Date.now(), userAgent);
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Type", "application/json");
       // One indistinguishable body for unknown AND replayed codes.

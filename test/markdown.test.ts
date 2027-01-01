@@ -26,6 +26,34 @@ describe("renderMarkdown", () => {
     assert.match(html, /click/);
   });
 
+  it("blocks dangerous URI schemes, event handlers and mutation-XSS payloads", () => {
+    const payloads = [
+      "[x](javascript:alert(1))",
+      "[x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)",
+      "[x](file:///etc/passwd)",
+      '<a href="javascript:alert(1)">x</a>',
+      '<svg onload="alert(1)"></svg>',
+      "<img src=x onerror=alert(1)>",
+      '<math><mtext><table><mglyph><style><!--</style><img title="--><img src=1 onerror=alert(1)>">',
+      "<form><math><mtext></form><form><mglyph><style></math><img src onerror=alert(1)>",
+      '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+    ];
+    for (const payload of payloads) {
+      const html = renderMarkdown(payload);
+      assert.ok(!/<script/i.test(html), `script survived: ${payload} -> ${html}`);
+      assert.ok(!/\son[a-z]+\s*=/i.test(html), `event handler survived: ${payload} -> ${html}`);
+      assert.ok(!/javascript:/i.test(html), `javascript scheme survived: ${payload} -> ${html}`);
+      assert.ok(!/file:/i.test(html), `file scheme survived: ${payload} -> ${html}`);
+      assert.ok(!/<iframe/i.test(html), `iframe survived: ${payload} -> ${html}`);
+    }
+  });
+
+  it("keeps ordinary safe markdown links and text working", () => {
+    const html = renderMarkdown("Open [docs](https://opencode.ai/docs) and **bold**.");
+    assert.match(html, /href="https:\/\/opencode\.ai\/docs"/);
+    assert.match(html, /<strong>bold<\/strong>/);
+  });
+
   it("escapes diff content lines instead of treating them as markup", () => {
     const html = renderMarkdown("```diff\n--- a\n+++ b\n-<b>old</b>\n+<i>new</i>\n```");
     assert.match(html, /diff-line del/);

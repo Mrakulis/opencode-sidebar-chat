@@ -34,6 +34,7 @@ import * as path from "node:path";
 import { Service, type Endpoint } from "@opencode/client/service";
 import { dictatePagePath, voicePagePath } from "./voice";
 import { CompanionServer, hasLocalAddress, type CompanionLogger } from "./companionCore";
+import { PairDeviceStore } from "./pairDevices";
 import { copyToClipboard } from "./clipboard";
 import {
   autostartDir as defaultAutostartDir,
@@ -50,7 +51,8 @@ import {
 } from "./companionSettings";
 import { createTray, resolveTrayIcon, type TrayAutostart, type TrayHandle } from "./companionTray";
 import { registrationFiles } from "./flatpak";
-import type { ListenConfig } from "./listenConfig";
+import { isLoopback, type ListenConfig } from "./listenConfig";
+import { ensureLoopbackToken } from "./loopbackToken";
 import { mergeServiceEnv, readServiceEnv, serviceConfigFiles } from "./serviceEnv";
 
 /** Parsed argv. Unknown flags are ignored so older hosts tolerate new ones. */
@@ -303,13 +305,18 @@ function hostVersion(): string | undefined {
   }
 }
 
-function configFromArgs(args: Args): ListenConfig {
+function configFromArgs(
+  args: Args,
+  password: string = args.pass,
+  generatedPassword = false,
+): ListenConfig {
   return {
     enabled: true,
     hostname: args.host,
     port: args.port,
     username: args.user,
-    password: args.pass,
+    password,
+    ...(generatedPassword ? { generatedPassword: true } : {}),
     cors: args.cors,
     tunnel: args.tunnel,
   };
@@ -392,7 +399,18 @@ async function main(): Promise<void> {
   // The config this process bakes in at launch. Recorded in the runtime file so
   // the supervisor can replace a host whose settings have since changed (a host
   // never re-reads its argv).
-  const launchConfig = configFromArgs(args);
+  // A no-password loopback host uses the same private local token as the
+  // extension host, read from the shared runtime directory (never env/payload).
+  let effectivePass = args.pass;
+  let generatedPassword = false;
+  if (!effectivePass && isLoopback(args.host) && !args.tunnel) {
+    const token = ensureLoopbackToken(dir);
+    if (token) {
+      effectivePass = token;
+      generatedPassword = true;
+    }
+  }
+  const launchConfig = configFromArgs(args, effectivePass, generatedPassword);
   const fingerprint = hostConfigFingerprint(launchConfig);
 
   const server = new CompanionServer({
@@ -400,6 +418,7 @@ async function main(): Promise<void> {
     discoverEndpoint: () => discoverEndpoint(log),
     endpointHeaders: (endpoint) => Service.headers(endpoint as Endpoint),
     startDaemon: makeDaemonStarter(args, log),
+    pairDeviceStore: new PairDeviceStore(path.join(dir, "pairing-devices.json")),
     // The optional voice page: a static asset of the extension, resolved from
     // this bundle's directory so both host modes serve the same file.
     voicePagePath: voicePagePath(__dirname),

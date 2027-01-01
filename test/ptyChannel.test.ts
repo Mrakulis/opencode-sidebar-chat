@@ -78,6 +78,8 @@ function makeRegistry(
     endpoint?: { url: string; headers?: Record<string, string> } | undefined;
     bufferBytes?: number;
     idleMs?: number;
+    maxChannels?: number;
+    maxChannelsPerClient?: number;
   } = {},
 ) {
   const sockets: FakeSocket[] = [];
@@ -101,6 +103,10 @@ function makeRegistry(
     endpoint: async () => over.endpoint,
     bufferBytes: over.bufferBytes ?? PTY_BUFFER_BYTES,
     idleMs: over.idleMs ?? 1_000,
+    ...(over.maxChannels !== undefined ? { maxChannels: over.maxChannels } : {}),
+    ...(over.maxChannelsPerClient !== undefined
+      ? { maxChannelsPerClient: over.maxChannelsPerClient }
+      : {}),
     reapIntervalMs: 0,
     // Injected clock, so no test ever waits for the reaper's timer.
     now: () => now,
@@ -146,6 +152,33 @@ async function attachAndOpen(
 const endpoint = { url: "http://127.0.0.1:4096", headers: { authorization: "Basic x" } };
 
 describe("PtyChannelRegistry", () => {
+  it("caps channels per client as well as globally", async () => {
+    const { registry, sockets } = makeRegistry({
+      endpoint,
+      maxChannels: 2,
+      maxChannelsPerClient: 1,
+    });
+    const first = registry.attach("pty_1", "client-a");
+    const firstSocket = await waitForSocket(sockets, 0);
+    firstSocket.onopen?.();
+    assert.deepEqual(await first, { ok: true });
+
+    assert.deepEqual(await registry.attach("pty_2", "client-a"), {
+      ok: false,
+      error: "too many terminal channels for this client",
+    });
+
+    const second = registry.attach("pty_3", "client-b");
+    const secondSocket = await waitForSocket(sockets, 1);
+    secondSocket.onopen?.();
+    assert.deepEqual(await second, { ok: true });
+
+    assert.deepEqual(await registry.attach("pty_4", "client-c"), {
+      ok: false,
+      error: "too many terminal channels",
+    });
+  });
+
   it("attaches a socket and refuses when no service is running", async () => {
     const { registry, sockets } = makeRegistry({ endpoint });
     const { result } = await attachAndOpen(registry, sockets);

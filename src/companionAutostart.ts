@@ -187,6 +187,47 @@ export function readPayload(dir: string = autostartDir()): AutostartPayload | un
   }
 }
 
+/**
+ * Restrict a secret-bearing file to the current user (plus SYSTEM and
+ * Administrators on Windows). POSIX uses 0600; Windows needs an explicit ACL
+ * because Node's `mode` does not change NTFS inheritance.
+ */
+export function lockPrivateFilePermissions(file: string): void {
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      /* best effort */
+    }
+    return;
+  }
+  let user = "";
+  try {
+    user = os.userInfo().username;
+  } catch {
+    return;
+  }
+  if (!user) return;
+  try {
+    execFileSync(
+      "icacls",
+      [
+        file,
+        "/inheritance:r",
+        "/grant:r",
+        `${user}:(F)`,
+        "/grant:r",
+        "*S-1-5-18:(F)",
+        "/grant:r",
+        "*S-1-5-32-544:(F)",
+      ],
+      { windowsHide: true, stdio: "ignore", timeout: 10_000 },
+    );
+  } catch {
+    /* best effort: a locked-down failure must not break the extension */
+  }
+}
+
 /** Write the payload atomically (tmp + rename) — two windows may race. */
 export function writePayload(dir: string, payload: AutostartPayload): void {
   const { args } = autostartPaths(dir);
@@ -194,6 +235,7 @@ export function writePayload(dir: string, payload: AutostartPayload): void {
   const tmp = `${args}.${process.pid}.tmp`;
   // The payload carries the companion password in `args`; keep it owner-only.
   fs.writeFileSync(tmp, encodePayload(payload), { encoding: "utf8", mode: 0o600 });
+  lockPrivateFilePermissions(tmp);
   fs.renameSync(tmp, args);
 }
 
@@ -281,7 +323,9 @@ export const HOST_PASSWORD_ENV = "OC2_COMPANION_PASS";
 
 /** The environment the host needs that must not appear on its command line. */
 export function hostEnv(cfg: ListenConfig): Record<string, string> {
-  return cfg.password ? { [HOST_PASSWORD_ENV]: cfg.password } : {};
+  // The generated loopback token is never copied into the payload/environment;
+  // the detached host reads it from the shared private runtime file instead.
+  return cfg.password && !cfg.generatedPassword ? { [HOST_PASSWORD_ENV]: cfg.password } : {};
 }
 
 /**

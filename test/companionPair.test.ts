@@ -194,4 +194,33 @@ describe("companion pairing", () => {
     assert.equal(res.status, 200);
     assert.equal((res.json as { url: string }).url, `https://${TUNNEL_HOST}`);
   });
+
+  it("lists paired devices and revokes one token without touching the password", async () => {
+    const { server, port } = await startCompanion();
+    running.push(server);
+    const { code } = await mint(port);
+    const redeemed = (await req(port, "GET", `/opencode2/pair/${code}`)).json as { token: string };
+    const deviceId = redeemed.token.split(".")[1] ?? "";
+    assert.match(deviceId, /^[0-9a-f]{32}$/);
+
+    const listed = server.pairedDevices();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]?.id, deviceId);
+
+    const before = await req(port, "GET", "/opencode2/health", {
+      auth: expectedAuthHeader(USER, redeemed.token),
+    });
+    assert.equal(before.status, 200);
+
+    assert.equal(server.revokePairedDevice(deviceId), true);
+    const after = await req(port, "GET", "/opencode2/health", {
+      auth: expectedAuthHeader(USER, redeemed.token),
+    });
+    assert.equal(after.status, 401);
+    assert.deepEqual(server.pairedDevices(), []);
+
+    // The master password still authenticates after a device is revoked.
+    const password = await req(port, "GET", "/opencode2/health", { auth: AUTH });
+    assert.equal(password.status, 200);
+  });
 });

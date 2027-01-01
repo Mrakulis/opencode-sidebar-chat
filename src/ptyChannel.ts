@@ -30,6 +30,8 @@ import { ptySocketUrl, type PtySocket } from "./ptyBridge";
 export const PTY_BUFFER_BYTES = 256 * 1024;
 /** Cap on concurrent terminal channels so one client cannot exhaust memory/sockets. */
 export const PTY_MAX_CHANNELS = 32;
+/** Cap on concurrent channels opened by one source address. */
+export const PTY_MAX_CHANNELS_PER_CLIENT = 8;
 /** A channel with no reader and no input for this long is closed. */
 export const PTY_IDLE_MS = 15 * 60_000;
 /** How long one read waits for new output before returning what it has. */
@@ -60,6 +62,8 @@ export interface PtyChannelDeps {
   idleMs?: number;
   /** Maximum concurrent channels (default `PTY_MAX_CHANNELS`). */
   maxChannels?: number;
+  /** Maximum concurrent channels per client source address (default `PTY_MAX_CHANNELS_PER_CLIENT`). */
+  maxChannelsPerClient?: number;
   /** Reaper cadence in ms; 0 disables the timer (tests sweep by hand). */
   reapIntervalMs?: number;
   now?: () => number;
@@ -141,6 +145,7 @@ class Channel {
     readonly id: string,
     private readonly bufferBytes: number,
     now: number,
+    readonly clientKey: string,
   ) {
     this.attachedAt = now;
     this.lastUsed = now;
@@ -271,13 +276,17 @@ export class PtyChannelRegistry {
     string,
     Promise<{ ok: true } | { ok: false; error: string }>
   >();
+  /** Client key of each in-flight attach, for the per-client cap. */
+  private readonly attachingClient = new Map<string, string>();
   private reapTimer?: ReturnType<typeof setInterval>;
   private readonly now: () => number;
   private readonly maxChannels: number;
+  private readonly maxChannelsPerClient: number;
 
   constructor(private readonly deps: PtyChannelDeps) {
     this.now = deps.now ?? (() => Date.now());
     this.maxChannels = deps.maxChannels ?? PTY_MAX_CHANNELS;
+    this.maxChannelsPerClient = deps.maxChannelsPerClient ?? PTY_MAX_CHANNELS_PER_CLIENT;
   }
 
   get activeCount(): number {
@@ -299,7 +308,10 @@ export class PtyChannelRegistry {
   }
 
   /** Open (or reuse) the upstream socket for one pty. */
-  async attach(ptyID: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  async attach(
+    ptyID: string,
+    clientKey = "unknown",
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
     const existing = this.channels.get(ptyID);
     if (existing?.socket) return { ok: true };
     const inFlight = this.attaching.get(ptyID);
@@ -307,14 +319,31 @@ export class PtyChannelRegistry {
     if (!existing && this.channels.size + this.attaching.size >= this.maxChannels) {
       return { ok: false, error: "too many terminal channels" };
     }
-    const run = this.attachOnce(ptyID).finally(() => {
+    if (!existing) {
+      let owned = 0;
+      for (const channel of this.channels.values()) {
+        if (channel.clientKey === clientKey) owned += 1;
+      }
+      for (const owner of this.attachingClient.values()) {
+        if (owner === clientKey) owned += 1;
+      }
+      if (owned >= this.maxChannelsPerClient) {
+        return { ok: false, error: "too many terminal channels for this client" };
+      }
+    }
+    this.attachingClient.set(ptyID, clientKey);
+    const run = this.attachOnce(ptyID, clientKey).finally(() => {
       if (this.attaching.get(ptyID) === run) this.attaching.delete(ptyID);
+      if (this.attachingClient.get(ptyID) === clientKey) this.attachingClient.delete(ptyID);
     });
     this.attaching.set(ptyID, run);
     return run;
   }
 
-  private async attachOnce(ptyID: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  private async attachOnce(
+    ptyID: string,
+    clientKey: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
     const existing = this.channels.get(ptyID);
     if (existing?.socket) return { ok: true };
 
@@ -323,7 +352,7 @@ export class PtyChannelRegistry {
     const url = ptySocketUrl(endpoint.url, ptyID);
     if (!url) return { ok: false, error: "could not build the terminal URL" };
 
-    const channel = existing ?? new Channel(ptyID, this.bufferBytes, this.now());
+    const channel = existing ?? new Channel(ptyID, this.bufferBytes, this.now(), clientKey);
     if (existing) channel.markReconnected();
     this.channels.set(ptyID, channel);
 
@@ -395,11 +424,11 @@ export class PtyChannelRegistry {
   }
 
   /** Keystrokes upstream, attaching first when nothing is attached. */
-  async write(ptyID: string, data: Buffer): Promise<boolean> {
+  async write(ptyID: string, data: Buffer, clientKey = "unknown"): Promise<boolean> {
     if (data.length === 0) return true;
     let channel = this.channels.get(ptyID);
     if (!channel?.socket) {
-      const opened = await this.attach(ptyID);
+      const opened = await this.attach(ptyID, clientKey);
       if (!opened.ok) {
         this.deps.log?.(`pty channel ${ptyID}: input without a socket (${opened.error})`);
         return false;

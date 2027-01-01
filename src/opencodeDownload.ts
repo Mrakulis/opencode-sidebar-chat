@@ -22,6 +22,7 @@
  * companion and probe scripts could reuse it.
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -51,6 +52,81 @@ export interface ArtifactHost {
 
 /** The update-service path every artifact hangs off (channel `latest`). */
 export const CLI_ARTIFACT_BASE = "https://opencode.ai/update/api/latest/cli/opencode";
+
+/**
+ * The same update-service channel answers the release manifest, which carries
+ * `metadata.files[<artifact>] = { url, sha256, size }`. Verified live
+ * 2027-01-01 for `.../cli/opencode?current=0.0.0`.
+ */
+export const CLI_ARTIFACT_MANIFEST_URL = `${CLI_ARTIFACT_BASE}?current=0.0.0`;
+
+export interface ArtifactManifestFile {
+  sha256: string;
+  size?: number;
+  url?: string;
+}
+
+export type ArtifactManifest = Record<string, ArtifactManifestFile>;
+
+/** Parse the `metadata.files` map from the release manifest answer. */
+export function parseArtifactManifest(raw: unknown): ArtifactManifest | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const metadata = (raw as { metadata?: unknown }).metadata;
+  if (!metadata || typeof metadata !== "object") return undefined;
+  const files = (metadata as { files?: unknown }).files;
+  if (!files || typeof files !== "object" || Array.isArray(files)) return undefined;
+  const out: ArtifactManifest = {};
+  for (const [name, value] of Object.entries(files as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const record = value as { sha256?: unknown; size?: unknown; url?: unknown };
+    if (typeof record.sha256 !== "string" || !/^[0-9a-fA-F]{64}$/.test(record.sha256)) continue;
+    out[name] = {
+      sha256: record.sha256.toLowerCase(),
+      ...(typeof record.size === "number" ? { size: record.size } : {}),
+      ...(typeof record.url === "string" ? { url: record.url } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function curlProgram(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "curl.exe" : "curl";
+}
+
+/** Fetch the release manifest through curl (proxy/TLS handling matches the download). */
+async function fetchArtifactManifest(
+  runner: CommandRunner,
+  platform: NodeJS.Platform,
+  url: string,
+): Promise<{ ok: true; files: ArtifactManifest } | { ok: false; detail: string }> {
+  const result = await runner(
+    curlProgram(platform),
+    ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url],
+    60_000,
+  );
+  if (!result.ok) {
+    return { ok: false, detail: result.detail || "release manifest request failed" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.output ?? "");
+  } catch {
+    return { ok: false, detail: "release manifest was not valid JSON" };
+  }
+  const files = parseArtifactManifest(parsed);
+  if (!files) return { ok: false, detail: "release manifest carried no artifact checksums" };
+  return { ok: true, files };
+}
+
+function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = fs.createReadStream(file);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
 
 /**
  * Which artifact this machine needs, or undefined when the channel publishes
@@ -348,6 +424,10 @@ export interface InstallArtifactOptions {
   probeVersion?: (binary: string) => Promise<string | undefined>;
   /** Overrides the channel URL, so a probe can point at a local archive. */
   url?: string;
+  /** Overrides the release manifest (tests/probes), as the raw JSON value or parsed files. */
+  manifest?: unknown;
+  /** Overrides the manifest URL. */
+  manifestUrl?: string;
 }
 
 /** Prove AVX2 the way the official installer does, on each platform. */
@@ -426,14 +506,47 @@ export async function installArtifactCli(
       detail: `no standalone build is published for ${platform}/${process.arch}`,
     };
   }
+  const fileName = artifactFileName(target);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opencode2-download-"));
-  const archive = path.join(directory, artifactFileName(target));
+  const archive = path.join(directory, fileName);
   try {
+    let manifest: ArtifactManifest | undefined;
+    if (options.manifest !== undefined) {
+      manifest = parseArtifactManifest(options.manifest);
+      if (!manifest) {
+        return { ok: false, detail: "could not read the release manifest checksums" };
+      }
+    } else {
+      const fetched = await fetchArtifactManifest(
+        runner,
+        platform,
+        options.manifestUrl ?? CLI_ARTIFACT_MANIFEST_URL,
+      );
+      if (!fetched.ok) {
+        return { ok: false, detail: `could not verify the download: ${fetched.detail}` };
+      }
+      manifest = fetched.files;
+    }
+    const expected = manifest[fileName];
+    if (!expected) {
+      return {
+        ok: false,
+        detail: `the release channel published no checksum for ${fileName}`,
+      };
+    }
     const download = await downloadArtifact(
       { url: options.url ?? artifactUrl(target), destination: archive, runner },
       platform,
     );
     if (!download.ok) return { ok: false, detail: download.detail };
+    const actualSize = fs.statSync(archive).size;
+    const actualHash = await sha256File(archive);
+    if (actualHash !== expected.sha256) {
+      return { ok: false, detail: "downloaded archive failed checksum verification" };
+    }
+    if (expected.size !== undefined && actualSize !== expected.size) {
+      return { ok: false, detail: "downloaded archive size did not match the release manifest" };
+    }
     const listing = await runner("tar", listArgv(archive, platform), 60_000);
     if (!listing.ok) {
       return { ok: false, detail: `could not unpack the download: ${listing.detail}` };

@@ -23,12 +23,21 @@ interface PairMint {
   urls: string[];
 }
 
+interface PairedDevice {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  label?: string;
+}
+
 interface CompanionStatus {
   config: CompanionConfig;
   /** Whether a password is stored on the host (the password itself is never sent). */
   passwordSet?: boolean;
   /** True when the stored password is shorter than the recommended minimum. */
   passwordWeak?: boolean;
+  /** True when no user password is set and loopback uses an auto-generated local token. */
+  loopbackTokenActive?: boolean;
   url?: string;
   running: boolean;
   /** True when a detached host serves the port (background mode working). */
@@ -200,6 +209,7 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
   const [pairBaseUrl, setPairBaseUrl] = useState<string | undefined>();
   const [pairBusy, setPairBusy] = useState(false);
   const [pairError, setPairError] = useState<string | undefined>();
+  const [devices, setDevices] = useState<PairedDevice[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -230,8 +240,33 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
     }
   }, []);
 
+  const refreshDevices = useCallback(async () => {
+    try {
+      const res = await rpc.call<{ devices?: PairedDevice[] }>("companion.devices");
+      setDevices(Array.isArray(res?.devices) ? res.devices : []);
+    } catch {
+      /* older host without the device registry */
+    }
+  }, []);
+
+  const revokeDevice = async (id: string): Promise<void> => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      const res = await rpc.call<{ devices?: PairedDevice[] }>("companion.revokeDevice", {
+        id,
+      });
+      setDevices(Array.isArray(res?.devices) ? res.devices : []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   useEffect(() => {
     void refresh();
+    void refreshDevices();
     // Host is the source of truth; migrate any legacy localStorage opt-in once.
     void (async () => {
       try {
@@ -255,7 +290,7 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
         /* older host — keep localStorage fallback */
       }
     })();
-  }, [refresh]);
+  }, [refresh, refreshDevices]);
 
   // Keep the host's header icon in sync with the live gateway state.
   useEffect(() => {
@@ -880,6 +915,52 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
           </div>
         </details>
 
+        <details className="companion-section">
+          <summary>
+            <span>Paired devices</span>
+            <span className="companion-section-meta">
+              {devices.length > 0 ? `${devices.length}` : "None tracked"}
+            </span>
+          </summary>
+          <div className="companion-section-body">
+            <div className="companion-section-note">
+              Paired devices can be revoked individually. Devices paired before this update used the
+              older token format and are not listed; change the companion password to sign every
+              device out.
+            </div>
+            {devices.length === 0 ? (
+              <div className="companion-section-note">
+                No devices paired with a revocable token.
+              </div>
+            ) : (
+              devices.map((device) => (
+                <div key={device.id} className="companion-dial-row">
+                  <div className="companion-dial-copy">
+                    <code className="companion-url" title={device.id}>
+                      {device.label || `Device ${device.id.slice(0, 8)}`}
+                    </code>
+                    <span className="micro">
+                      Expires {new Date(device.expiresAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={saving}
+                    onClick={() => void revokeDevice(device.id)}
+                    title="Sign this device out immediately"
+                  >
+                    Revoke
+                  </button>
+                </div>
+              ))
+            )}
+            <button type="button" className="chip" onClick={() => void refreshDevices()}>
+              Refresh
+            </button>
+          </div>
+        </details>
+
         <details className="companion-section" open>
           <summary>
             <span>Background and startup</span>
@@ -1043,8 +1124,8 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
                   />
                   <small>
                     {passwordConfigured
-                      ? "Stored on this machine; leave blank to keep it."
-                      : "Leave empty for no auth, which is only safe on localhost."}
+                      ? "Stored securely on this machine; leave blank to keep it."
+                      : "Leave empty for loopback-only access with a private local token."}
                   </small>
                   <div className="companion-password-actions">
                     <button type="button" className="chip" onClick={generatePassword}>
@@ -1056,9 +1137,17 @@ export function CompanionDrawer({ onClose, onStatusChange }: Props) {
                       </button>
                     )}
                   </div>
-                  {!passwordConfigured && !(passwordDirty && password.length > 0) && (
+                  {!passwordConfigured &&
+                    !status?.loopbackTokenActive &&
+                    !(passwordDirty && password.length > 0) && (
+                      <small className="companion-inline-warning">
+                        No password: any local process or user account can call the companion API.
+                      </small>
+                    )}
+                  {!passwordConfigured && status?.loopbackTokenActive && (
                     <small className="companion-inline-warning">
-                      No password: any local process or user account can call the companion API.
+                      Loopback access uses a private local token. Set a password to allow phone or
+                      LAN access.
                     </small>
                   )}
                   {passwordWeak && (

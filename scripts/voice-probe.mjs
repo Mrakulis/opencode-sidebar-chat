@@ -99,7 +99,9 @@ function startFakeDaemon() {
       if (req.url === "/api/experimental/generate/transcription") {
         if (body.includes('"fail-dictation"')) {
           res.writeHead(503);
-          res.end(JSON.stringify({ _tag: "ServiceUnavailableError", message: "No transcription key" }));
+          res.end(
+            JSON.stringify({ _tag: "ServiceUnavailableError", message: "No transcription key" }),
+          );
           return;
         }
         res.writeHead(200);
@@ -295,6 +297,11 @@ check(
   "the daemon's transport comes back unchanged",
   firstBody?.data?.transport?.sdp === "v=0\r\nfake-answer",
 );
+const firstCallback = first.headers.get("x-opencode2-voice-callback");
+check(
+  "a session issues a separate callback capability header",
+  typeof firstCallback === "string" && firstCallback.length > 20 && firstCallback !== sessionToken,
+);
 
 const forwarded = daemon.seen.at(-1);
 check(
@@ -340,13 +347,49 @@ check(
 );
 
 // 6. transcripts and the end marker: queued, then drained once
-const reportToken = await mint();
+const reportPageToken = await mint();
+const reportSession = await call("/opencode2/voice/session", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": reportPageToken },
+  body: payload,
+});
+const reportToken = reportSession.headers.get("x-opencode2-voice-callback") ?? "";
+check(
+  "reporting uses the per-session callback token",
+  reportSession.status === 200 && reportToken.length > 20,
+  `${reportSession.status}`,
+);
+const reportHeaders = {
+  "content-type": "application/json",
+  "x-opencode2-voice": reportToken,
+  origin: base,
+};
 const report = (path, body) =>
   call(path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-opencode2-voice": reportToken },
+    headers: reportHeaders,
     body: JSON.stringify(body),
   });
+const spentTokenReport = await call("/opencode2/voice/transcript", {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    "x-opencode2-voice": reportPageToken,
+    origin: base,
+  },
+  body: JSON.stringify({ role: "user", text: "from a spent page token" }),
+});
+check(
+  "the spent page token cannot post transcripts",
+  spentTokenReport.status === 401,
+  `${spentTokenReport.status}`,
+);
+const noOriginReport = await call("/opencode2/voice/delegate", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-opencode2-voice": reportToken },
+  body: JSON.stringify({ instruction: "run the failing test" }),
+});
+check("a report without an Origin header is refused", noOriginReport.status === 403);
 await report("/opencode2/voice/transcript", { role: "user", text: "  hello there  " });
 await report("/opencode2/voice/transcript", { role: "assistant", text: "hi" });
 const rejected = await report("/opencode2/voice/transcript", { role: "system", text: "nope" });
@@ -428,14 +471,22 @@ check("a dictation token cannot open a voice session", voiceCross.status === 401
 const dictAudio = Buffer.from("hello").toString("base64");
 const dictBad = await call("/opencode2/dictate/transcribe", {
   method: "POST",
-  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  headers: {
+    "content-type": "application/json",
+    "x-opencode2-voice": dictateToken,
+    origin: base,
+  },
   body: JSON.stringify({ audio: { data: dictAudio, mime: "image/png" } }),
 });
 check("a non-audio dictation body is refused", dictBad.status === 400);
 
 const dictated = await call("/opencode2/dictate/transcribe", {
   method: "POST",
-  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  headers: {
+    "content-type": "application/json",
+    "x-opencode2-voice": dictateToken,
+    origin: base,
+  },
   body: JSON.stringify({ audio: { data: dictAudio, mime: "audio/webm", name: "rec.webm" } }),
 });
 check(
@@ -465,7 +516,11 @@ check(
 );
 const dictEnd = await call("/opencode2/dictate/end", {
   method: "POST",
-  headers: { "content-type": "application/json", "x-opencode2-voice": dictateToken },
+  headers: {
+    "content-type": "application/json",
+    "x-opencode2-voice": dictateToken,
+    origin: base,
+  },
   body: "{}",
 });
 check("dictation end answers 200", dictEnd.status === 200);

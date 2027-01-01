@@ -653,7 +653,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Basic-auth password for the extension-owned server. Empty = no auth (only safe on 127.0.0.1; 0.0.0.0 without a password is refused). Stored as plain text in machine-scoped settings (not synced); prefer a long random value."
+          "markdownDescription": "Basic-auth password for the extension-owned server. Empty = no user password (loopback then uses a private local token; 0.0.0.0 and the tunnel require a real password). The UI stores this in VS Code SecretStorage (machine-local, not synced); this setting is legacy migration input only."
         },
         "opencode2.server.listenCors": {
           "type": "array",
@@ -685,6 +685,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node --env-file=tsx.env --import tsx --test test/**/*.test.ts",
     "audit": "node scripts/audit-consistency.mjs && node scripts/check-themes.mjs && node scripts/changelog-audit.mjs && node scripts/gen-third-party-notices.mjs --check",
+    "verify:deps": "npm audit --audit-level=high && npm audit signatures",
     "notices": "node scripts/gen-third-party-notices.mjs",
     "release": "node scripts/release.mjs",
     "format": "prettier --write .",

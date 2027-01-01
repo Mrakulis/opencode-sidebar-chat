@@ -33,28 +33,67 @@ export function mintPairCode(): string {
   return randomBytes(CODE_BYTES).toString("base64url");
 }
 
-/**
- * A token that expires `PAIR_TOKEN_TTL_MS` after `nowMs`.
- *
- * Format `<exp>.<hmac>`: `<exp>` is unix seconds, `<hmac>` is HMAC-SHA256 of
- * that same string keyed by the companion password. It is safe in a Basic
- * password and self-describing, so verification needs no state.
- */
+/** Legacy token format `<exp>.<hmac>` kept for already paired devices. */
 export function pairToken(password: string, nowMs: number): string {
   const exp = Math.floor((nowMs + PAIR_TOKEN_TTL_MS) / 1000);
   return `${exp}.${sign(password, String(exp))}`;
 }
 
+/**
+ * A revocable pairing token for one device.
+ *
+ * Format `<exp>.<deviceId>.<hmac>`: the HMAC covers `exp.deviceId` keyed by the
+ * companion password, and the server checks that `deviceId` is still in its
+ * paired-device registry. Revoking the device makes the token stop working
+ * without changing the master password.
+ */
+export function pairTokenForDevice(password: string, deviceId: string, nowMs: number): string {
+  const exp = Math.floor((nowMs + PAIR_TOKEN_TTL_MS) / 1000);
+  return `${exp}.${deviceId}.${sign(password, `${exp}.${deviceId}`)}`;
+}
+
+export interface ParsedPairToken {
+  expPart: string;
+  deviceId?: string;
+  signature: string;
+}
+
+/** Split a pair token into its parts; undefined when malformed. */
+export function parsePairToken(token: string): ParsedPairToken | undefined {
+  const parts = token.split(".");
+  if (parts.length === 2) {
+    const [expPart = "", signature = ""] = parts;
+    if (!/^\d{1,12}$/.test(expPart) || !/^[0-9a-f]{64}$/.test(signature)) return undefined;
+    return { expPart, signature };
+  }
+  if (parts.length === 3) {
+    const [expPart = "", deviceId = "", signature = ""] = parts;
+    if (
+      !/^\d{1,12}$/.test(expPart) ||
+      !/^[0-9a-f]{32}$/.test(deviceId) ||
+      !/^[0-9a-f]{64}$/.test(signature)
+    ) {
+      return undefined;
+    }
+    return { expPart, deviceId, signature };
+  }
+  return undefined;
+}
+
+/** The device id carried by a new-format token, or undefined for legacy tokens. */
+export function pairTokenDeviceId(token: string): string | undefined {
+  return parsePairToken(token)?.deviceId;
+}
+
 /** True when `token` is a well-formed, unexpired token for `password`. */
 export function verifyPairToken(token: string, password: string, nowMs: number): boolean {
-  const dot = token.indexOf(".");
-  if (dot <= 0) return false;
-  const expPart = token.slice(0, dot);
-  const signature = token.slice(dot + 1);
-  if (!/^\d{1,12}$/.test(expPart)) return false;
-  if (Number(expPart) * 1000 <= nowMs) return false;
-  const expected = sign(password, expPart);
-  const a = Buffer.from(signature, "utf8");
+  const parsed = parsePairToken(token);
+  if (!parsed) return false;
+  if (Number(parsed.expPart) * 1000 <= nowMs) return false;
+  const expected = parsed.deviceId
+    ? sign(password, `${parsed.expPart}.${parsed.deviceId}`)
+    : sign(password, parsed.expPart);
+  const a = Buffer.from(parsed.signature, "utf8");
   const b = Buffer.from(expected, "utf8");
   return a.length === b.length && timingSafeEqual(a, b);
 }

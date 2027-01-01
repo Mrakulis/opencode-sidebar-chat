@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as http from "node:http";
 import { after, describe, it } from "node:test";
-import { startOwned } from "./companionHarness";
+import { freePort, startOwned } from "./companionHarness";
 import { CompanionServer } from "../src/companionCore";
 import type { CompanionLogger, CompanionHostDeps } from "../src/companionCore";
 import type { ListenConfig } from "../src/listenConfig";
@@ -149,6 +149,44 @@ describe("companion auth throttling", () => {
     // blocked, so an attacker behind the tunnel cannot lock the owner out.
     const correct = await request(port, "GET", "/opencode2/health", { Authorization: AUTH });
     assert.equal(correct.status, 200);
+  });
+});
+
+describe("companion loopback-only generated password", () => {
+  const TOKEN = "generated-loopback-token-0123456789abcdef";
+
+  it("requires the generated token on a loopback bind", async () => {
+    const { port } = await start({ password: TOKEN, generatedPassword: true });
+    const anonymous = await request(port, "GET", "/opencode2/health");
+    assert.equal(anonymous.status, 401);
+    const auth = "Basic " + Buffer.from(`${USER}:${TOKEN}`).toString("base64");
+    const ok = await request(port, "GET", "/opencode2/health", { Authorization: auth });
+    assert.equal(ok.status, 200);
+  });
+
+  it("refuses a remote/tunnel bind that only has a generated token", async () => {
+    const errors: string[] = [];
+    const port = await freePort();
+    const server = new CompanionServer({
+      log: { ...silentLog, error: (message) => errors.push(message) },
+      discoverEndpoint: async () => undefined,
+      endpointHeaders: () => ({}),
+    });
+    try {
+      await server.start({
+        enabled: true,
+        hostname: "0.0.0.0",
+        port,
+        username: USER,
+        password: TOKEN,
+        generatedPassword: true,
+        cors: [],
+      });
+      assert.equal(server.isRunning, false);
+      assert.ok(errors.some((line) => /without a password/.test(line)));
+    } finally {
+      await server.stop().catch(() => undefined);
+    }
   });
 });
 

@@ -14,6 +14,7 @@
  */
 
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 
 const dryRun = process.argv.includes("--dry-run");
@@ -117,4 +118,38 @@ if (missing.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(`[prune-systray] runtime closure shipped: ${dependencyClosure().join(", ")}`);
+}
+
+// The prebuilt Go tray binaries are shipped as-is; pin their digests so a
+// replaced or drifted package is caught before packaging. When systray is
+// deliberately upgraded, re-measure these digests and update the map.
+const SYSTRAY_VERSION = "1.0.5";
+const TRAY_SHA256 = {
+  tray_darwin_release: "b9781ae59dfdcbce27e4a8159a7a003f0540dfea17813df543dc3eb9a4ebb362",
+  tray_linux_release: "8ca81b06c96b1f4fa9241bd07fdc51b1dac0cf2e568b861b60edf62ff62fd6e3",
+  "tray_windows_release.exe": "680fa8a6658ac2e2e15208d91629201032248056c7e3768f576bf98c9bb6f9d6",
+};
+try {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
+  if (manifest.version !== SYSTRAY_VERSION) {
+    console.error(
+      `[prune-systray] FAIL: systray ${manifest.version} differs from pinned ${SYSTRAY_VERSION}; ` +
+        "verify tray binary digests before changing this pin",
+    );
+    process.exitCode = 1;
+  }
+  for (const [name, expected] of Object.entries(TRAY_SHA256)) {
+    const file = path.join(pkg, "traybin", name);
+    const actual = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    if (actual !== expected) {
+      console.error(`[prune-systray] FAIL: ${name} sha256 ${actual} != pinned ${expected}`);
+      process.exitCode = 1;
+    }
+  }
+  if (!process.exitCode) {
+    console.log(`[prune-systray] tray binaries match pinned digests (systray ${SYSTRAY_VERSION})`);
+  }
+} catch (error) {
+  console.error(`[prune-systray] FAIL: tray binary verification: ${error.message}`);
+  process.exitCode = 1;
 }

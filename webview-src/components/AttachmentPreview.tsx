@@ -51,6 +51,8 @@ function skipNote(reason: string): string {
       return "Preview skipped: the file is too large to inline.";
     case "remote":
       return "This attachment is not a local file, so it has no inline preview.";
+    case "outside-workspace":
+      return "Preview skipped: this file is outside the workspace. Use Open in editor to confirm the path.";
     case "unreadable":
       return "Preview unavailable: the file could not be read.";
     case "folder":

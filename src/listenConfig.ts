@@ -9,6 +9,11 @@ export interface ListenConfig {
   port: number;
   username: string;
   password: string;
+  /**
+   * True when `password` is the auto-generated loopback-only token, not a
+   * user-set password. Remote/LAN and tunnel binds still require a real one.
+   */
+  generatedPassword?: boolean;
   cors: string[];
   /**
    * Publish the companion through an `@opentunnel/client` public hostname in

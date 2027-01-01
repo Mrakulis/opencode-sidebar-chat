@@ -16,7 +16,8 @@ export const PREVIEW_IMAGE_MAX_BYTES = 4_000_000;
 export const PREVIEW_TEXT_MAX_BYTES = 64_000;
 
 /** Why a preview was skipped (surfaced so the chip can offer "open instead"). */
-export type AttachmentPreviewSkip = "remote" | "too-large" | "binary" | "unreadable";
+export type AttachmentPreviewSkip =
+  "remote" | "too-large" | "binary" | "unreadable" | "outside-workspace";
 
 /** Wire result of `attachment.preview` (host -> webview). */
 export type AttachmentPreviewResult =

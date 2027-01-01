@@ -145,9 +145,10 @@ export async function servePtyStream(
   // Ask the daemon first. A spent pty needs no socket, and the answer decides
   // the `closed` header before a single byte is read.
   const known = deps.ptyChannels.has(ptyID);
+  const clientKey = req.socket.remoteAddress ?? "unknown";
   const spent = (await probePtyStatus(deps, ptyID)) === "exited";
   if (!spent) {
-    const opened = await deps.ptyChannels.attach(ptyID);
+    const opened = await deps.ptyChannels.attach(ptyID, clientKey);
     // A failed attach with no buffered tail is a real error. With a tail, we
     // serve what we have and let the `closed` header explain the rest.
     if (!opened.ok && !known) {
@@ -292,7 +293,7 @@ export async function servePtyInput(
     send(200, { ok: true, written: 0 });
     return;
   }
-  const wrote = await deps.ptyChannels.write(ptyID, data);
+  const wrote = await deps.ptyChannels.write(ptyID, data, req.socket.remoteAddress ?? "unknown");
   if (!wrote) {
     send(502, { ok: false, error: "terminal socket is not attached" });
     return;

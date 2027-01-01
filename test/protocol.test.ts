@@ -4,17 +4,23 @@ import { isInbound, isRpcRequest, isSettingKey, validateSettingValue } from "../
 
 describe("isInbound", () => {
   it("accepts known inbound shapes", () => {
-    assert.equal(isInbound({ type: "ready", density: "compact" }), true);
+    assert.equal(isInbound({ type: "ready", config: {} }), true);
     assert.equal(isInbound({ type: "connection", state: "connected" }), true);
     assert.equal(isInbound({ type: "resync" }), true);
     assert.equal(isInbound({ type: "event", event: {} }), true);
     assert.equal(isInbound({ type: "selectSession", id: "ses_x" }), true);
+    assert.equal(isInbound({ type: "ptyData", ptyID: "p", data: "x" }), true);
   });
-  it("rejects non-messages", () => {
+  it("rejects non-messages and malformed known message shapes", () => {
     assert.equal(isInbound(null), false);
     assert.equal(isInbound(42), false);
     assert.equal(isInbound({ nope: true }), false);
     assert.equal(isInbound({ type: 7 }), false);
+    assert.equal(isInbound({ type: "ready", density: "compact" }), false);
+    assert.equal(isInbound({ type: "connection", state: "bogus" }), false);
+    assert.equal(isInbound({ type: "selectSession" }), false);
+    assert.equal(isInbound({ type: "ptyData", ptyID: "p" }), false);
+    assert.equal(isInbound({ type: "prefill", files: [{ name: "no-uri" }] }), false);
   });
 });
 

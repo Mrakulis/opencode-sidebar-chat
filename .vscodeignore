@@ -21,6 +21,7 @@ tsx.env
 .vscode-test/**
 .prettierignore
 .prettierrc.json
+.npmrc
 out/**
 dist/*.map
 media/webview/main.css.map

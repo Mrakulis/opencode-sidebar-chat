@@ -739,6 +739,8 @@ export type RpcMethod =
   | "companion.status"
   | "companion.pair"
   | "companion.update"
+  | "companion.devices"
+  | "companion.revokeDevice"
   | "companion.restart" // mobile app release reminder (extension-owned, host-persisted)
   | "companion.autostart" // start-at-login (action: retry or remove)
   | "mobile.remind.get"
@@ -976,13 +978,67 @@ export interface VcsFileChange {
   status: "added" | "deleted" | "modified";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate the shape of a host-to-webview message before the webview acts on
+ * it. Known message types check their required fields; an unknown future type
+ * still passes the type tag so older webviews ignore it rather than crash.
+ */
 export function isInbound(value: unknown): value is InboundMessage {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    typeof (value as { type: unknown }).type === "string"
-  );
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  const optionalString = (v: unknown): boolean => v === undefined || typeof v === "string";
+  switch (value.type) {
+    case "ready":
+      return isRecord(value.config);
+    case "connection":
+      return (
+        (value.state === "connected" || value.state === "connecting" || value.state === "error") &&
+        optionalString(value.detail) &&
+        optionalString(value.lastSession)
+      );
+    case "resync":
+    case "focusComposer":
+    case "openSessions":
+      return true;
+    case "event":
+      return "event" in value;
+    case "selectSession":
+      return typeof value.id === "string";
+    case "prefill":
+      return (
+        optionalString(value.text) &&
+        (value.files === undefined ||
+          (Array.isArray(value.files) &&
+            value.files.every(
+              (f) => isRecord(f) && typeof f.uri === "string" && optionalString(f.name),
+            ))) &&
+        (value.autoSend === undefined || typeof value.autoSend === "boolean")
+      );
+    case "voiceDelegation":
+      return typeof value.text === "string";
+    case "form":
+      return isRecord(value.form);
+    case "cliUpdate":
+      return isRecord(value.state);
+    case "openDrawer":
+      return typeof value.id === "string";
+    case "cycleAgent":
+      return value.step === undefined || value.step === 1 || value.step === -1;
+    case "ptyData":
+      return typeof value.ptyID === "string" && typeof value.data === "string";
+    case "ptyExit":
+      return (
+        typeof value.ptyID === "string" &&
+        (value.code === undefined || typeof value.code === "number")
+      );
+    case "error":
+      return typeof value.message === "string";
+    default:
+      return true;
+  }
 }
 
 export function isRpcRequest(value: unknown): value is RpcRequest {

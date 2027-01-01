@@ -75,6 +75,64 @@ function writeMarkdownCache(text: string, html: string): void {
 
 let purifier = DOMPurify;
 
+/**
+ * Post-sanitizer hardening for attributes that are never needed from markdown.
+ * DOMPurify stays the primary sanitizer; this strips style/event/URI-dangerous
+ * attributes as a second layer (and protects environments where DOMPurify's DOM
+ * traversal behaves differently, e.g. the test DOM harness).
+ */
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&#(\d+);?/g, (_m, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&colon;/gi, ":")
+    .replace(/&tab;/gi, "\t")
+    .replace(/&newline;/gi, "\n");
+}
+
+function disarmSanitizedHtml(html: string): string {
+  const withoutDangerousTags = html.replace(
+    /<\/?(?:script|iframe|object|embed|applet|base|meta|link|form|input|style)\b[^>]*>/gi,
+    "",
+  );
+  const withoutAttrs = withoutDangerousTags
+    .replace(
+      /\s(?:style|srcdoc|srcset|ping|formaction|action|background|poster|data)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,
+      "",
+    )
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi, "");
+  return withoutAttrs.replace(
+    /\s(href|xlink:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+    (match, attr: string, dq?: string, sq?: string, bare?: string) => {
+      const value = dq ?? sq ?? bare ?? "";
+      const compact = decodeHtmlEntities(value)
+        .replace(/[\u0000-\u0020]+/g, "")
+        .toLowerCase();
+      if (/^(?:javascript|vbscript|file):/.test(compact)) return "";
+      if (
+        compact.startsWith("data:") &&
+        !(
+          attr.toLowerCase() === "src" &&
+          /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=]+$/.test(compact)
+        )
+      ) {
+        return "";
+      }
+      return match;
+    },
+  );
+}
+
 /** Markdown -> sanitized HTML. Code blocks keep plain <pre><code> styling. */
 export function renderMarkdown(text: string): string {
   const cached = readMarkdownCache(text);
@@ -167,6 +225,7 @@ export function renderMarkdown(text: string): string {
     FORBID_ATTR: ["style"],
     ADD_ATTR: ["target", "class", "type"],
   });
-  writeMarkdownCache(text, sanitized);
-  return sanitized;
+  const safe = disarmSanitizedHtml(sanitized);
+  writeMarkdownCache(text, safe);
+  return safe;
 }
