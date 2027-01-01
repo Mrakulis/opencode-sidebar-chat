@@ -16,7 +16,7 @@ describe("THIRD-PARTY-NOTICES", () => {
   });
 
   it("reproduces a full license text for every shipped package", () => {
-    const header = /^={80}\n(.+) (\d+\.\d+\.\d+\S*) - (.+)\n={80}$/gm;
+    const header = /^={80}\r?\n(.+) (\d+\.\d+\.\d+\S*) - (.+)\r?\n={80}$/gm;
     const matches = [...notices.matchAll(header)];
     assert.ok(matches.length >= 22, `expected at least 22 package sections, got ${matches.length}`);
     for (let i = 0; i < matches.length; i++) {
